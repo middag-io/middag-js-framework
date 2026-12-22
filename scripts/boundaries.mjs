@@ -1,5 +1,7 @@
 // Checks the direction of the imports: a package or an example may only name the
-// dependencies of its own row, and a relative import may not leave its own tree.
+// dependencies of its own row, and a relative import may not leave its own tree. A
+// workspace with no row is refused, so that a package added later cannot be left
+// unguarded by forgetting the table.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -27,9 +29,15 @@ export const AREAS = [
     ],
   },
   {
-    area: "packages/framework/src",
+    // Only this file sees LogTape, so that the library inside the log can change later.
+    area: "packages/framework/src/log.ts",
     tree: "packages/framework/src",
     allow: ["@logtape/logtape", "@logtape/redaction", "@standard-schema/spec"],
+  },
+  {
+    area: "packages/framework/src",
+    tree: "packages/framework/src",
+    allow: ["@standard-schema/spec"],
   },
   {
     area: "packages/framework-hono/src",
@@ -39,6 +47,9 @@ export const AREAS = [
 ];
 
 const SOURCE = /\.(ts|tsx|mts|cts)$/;
+
+/** Where a workspace lives. Every folder found here needs its row in the table. */
+const WORKSPACES = ["packages", "examples"];
 
 function filesOf(folder) {
   let entries;
@@ -62,21 +73,60 @@ export function packageOf(specifier) {
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
 }
 
-export function checkBoundaries(root) {
+function foldersOf(root, where) {
+  let entries;
+  try {
+    entries = readdirSync(resolve(root, where), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => `${where}/${entry.name}`);
+}
+
+/**
+ * A workspace that no row covers would be read by nobody, and the build would say that
+ * its imports are fine because it never looked at them. That silence is the failure this
+ * guards against, so it is a finding of its own.
+ *
+ * A row covers a workspace only when its `area` is the whole of `<workspace>/src`. A row
+ * for a single file, such as the one that lets `log.ts` see LogTape, reads that file and
+ * nothing else, so it leaves the rest of the workspace unread and does not count.
+ */
+export function workspacesWithNoRow(root, areas = AREAS) {
+  const covered = new Set(areas.map(({ area }) => area));
+  const missing = [];
+  for (const where of WORKSPACES) {
+    for (const folder of foldersOf(root, where)) {
+      if (!covered.has(`${folder}/src`)) missing.push(folder);
+    }
+  }
+  return missing;
+}
+
+export function checkBoundaries(root, areas = AREAS) {
   const findings = [];
-  for (const { area, tree, allow } of AREAS) {
+
+  for (const folder of workspacesWithNoRow(root, areas)) {
+    findings.push({
+      file: folder,
+      reason: "the workspace has no row in the table of imports",
+    });
+  }
+
+  for (const { area, tree, allow } of areas) {
     const areaFolder = resolve(root, area);
     const treeFolder = resolve(root, tree);
-    let exists;
+    let found;
     try {
-      exists = statSync(areaFolder).isDirectory();
+      found = statSync(areaFolder);
     } catch {
-      exists = false;
+      continue;
     }
-    if (!exists) continue;
-    for (const file of filesOf(areaFolder)) {
+    // An area is a folder, or a single file when one file alone may import something.
+    const inArea = found.isDirectory() ? filesOf(areaFolder) : [areaFolder];
+    for (const file of inArea) {
       // A narrower area already answered for this file.
-      const owner = AREAS.find((candidate) => {
+      const owner = areas.find((candidate) => {
         const folder = resolve(root, candidate.area) + sep;
         return (file + sep).startsWith(folder);
       });
@@ -119,10 +169,11 @@ if (calledDirectly) {
   const root = process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const findings = checkBoundaries(root);
   for (const finding of findings) {
-    process.stderr.write(`${finding.file}: ${finding.specifier}: ${finding.reason}\n`);
+    const what = finding.specifier === undefined ? "" : `${finding.specifier}: `;
+    process.stderr.write(`${finding.file}: ${what}${finding.reason}\n`);
   }
   if (findings.length > 0) {
-    process.stderr.write(`${findings.length} import(s) outside the table.\n`);
+    process.stderr.write(`${findings.length} finding(s) against the table.\n`);
     process.exit(1);
   }
   process.stdout.write("imports within the table\n");

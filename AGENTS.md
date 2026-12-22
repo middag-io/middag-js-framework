@@ -40,12 +40,18 @@ relative import that leaves its own tree also fails.
 
 | Where                              | May import                                                        |
 | ---------------------------------- | ----------------------------------------------------------------- |
-| `packages/framework`               | `@logtape/logtape`, `@logtape/redaction`, `@standard-schema/spec` |
+| `packages/framework/src/log.ts`    | `@logtape/logtape`, `@logtape/redaction`, `@standard-schema/spec` |
+| the rest of `packages/framework`   | `@standard-schema/spec`                                           |
 | `packages/framework-hono`          | `@middag-io/framework`, `hono`, `@standard-schema/spec`           |
 | `examples/service/src/domain`      | `@middag-io/framework`                                            |
 | the rest of `examples/service/src` | the two packages, `hono`, `zod`, `@hono/node-server`              |
 
-A new row is a decision, not a fix: it widens what a project depends on.
+A new row is a decision, not a fix: it widens what a project depends on. A workspace with
+no row is refused by name: the script reads the folders of `packages/` and `examples/`, so
+a package added later cannot be left unguarded by forgetting the table. A row covers a
+workspace only when it reads the whole of its `src`; the row for a single file, which is
+how `log.ts` alone sees LogTape, does not count as cover. A workspace whose sources live
+outside `src/` is read by nobody, and the script does not say so: that is its one limit.
 
 ## Tests
 

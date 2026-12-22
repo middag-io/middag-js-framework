@@ -100,4 +100,47 @@ What the schema library said is kept nowhere, not even in `cause`, because its m
 repeat the value it received. `explain()` says who won, over whom and where, and carries no
 value, secret or not.
 
+## The log
+
+One line is one JSON object. `log()` never throws: a line that cannot be built is written as
+`{"level","event","logFailed":true}`, and a line that nothing can write is lost in silence
+rather than taking the request with it.
+
+```ts
+import { createLogger } from "@middag-io/framework";
+
+const log = createLogger({ debug: false, time: true });
+
+log
+  .with({ requestId })
+  .log("info", "receipt_sent", { invoiceId: "inv_1", email: "someone@example.com" });
+// {"level":"info","event":"receipt_sent","time":"2026-12-22T10:30:00.000Z",
+//  "requestId":"req_1","invoiceId":"inv_1","email":"[redacted]"}
+```
+
+`level`, `event` and the fields of `with()` win over a field of the same name. An `event` is a
+stable name in `snake_case`; another text is written as it is and the line receives
+`"eventInvalid": true`. `debug` writes nothing unless `debug: true`.
+
+**What is hidden, in this order.** A `Secret` is always `[redacted]`, by its type alone. Then
+a name: at any depth, ignoring the case and every character that is not a letter or a number,
+so `apiKey`, `api_key` and `API-KEY` are one name. The list is `token`, `secret`, `password`,
+`passwd`, `pwd`, `apikey`, `privatekey`, `credential`, `authorization`, `cookie`, `sessionid`,
+`signature`, `cardnumber`, `cvv`, `cvc`, `cpf`, `email` and `phone`, and `hide` adds to it and
+never takes from it. Then a pattern, inside every text, including the message and the stack of
+an error: `Bearer` and what follows it, a JWT, an e-mail address, a CPF, a telephone number
+that starts with `+`, and what follows the `?` of an address. **The patterns run before the
+texts are cut**, so nothing is cut in half and let out.
+
+An error becomes its `name`, `message`, `code` when it has one, `stack` and `cause`, five
+causes deep. Nothing else it carries is written. A `bigint` becomes a text, a date becomes ISO
+text, a function becomes `[function]`, an object inside itself becomes `[circular]`, and
+anything that throws when it is read becomes `[unreadable]`.
+
+**What this does not catch.** A secret of no known shape under a name nobody would call
+sensitive: `{ handoff: "9f2c…" }` is written as it is. A name hides a value, and a pattern
+hides a shape; a value with neither is written. A text is cut at 4 KB and a line above 32 KB
+keeps only `level`, `event`, the fields of `with()` and `"truncated": true`, so a value in a
+line that long may be gone rather than hidden. A `Map` and a `Set` are written as `{}`.
+
 Apache-2.0. The rest of the parts arrive one issue at a time.
