@@ -2,3 +2,7 @@ dist
 coverage
 node_modules
 package-lock.json
+
+# Written by api-extractor and by the fixtures of the contracts: read, never reformatted.
+packages/*/api*.md
+test/fixtures/contracts
