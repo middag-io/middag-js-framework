@@ -4,7 +4,7 @@ import type { Logger } from "@middag-io/framework";
 import { memoryLogger } from "@middag-io/framework/testing";
 import { z } from "zod";
 import { createHttpApp, route } from "../src/index.js";
-import type { Authenticate, Built, Route } from "../src/index.js";
+import type { Authenticate, Built, Reported, Route } from "../src/index.js";
 
 export type Lines = readonly Record<string, unknown>[];
 
@@ -26,10 +26,11 @@ export function harnessOf(
     bindings?: Record<string, unknown>;
     log?: Logger & { lines: Lines };
     build?: () => Promise<Built>;
+    config?: () => Promise<never>;
     ids?: { next(): string };
     correlationHeader?: string;
     maxBodyBytes?: number;
-    report?: (error: unknown, context: unknown) => void;
+    report?: (error: unknown, reported: Reported) => void;
     refused?: (context: unknown, route: { method: string; path: string }) => void | Promise<void>;
   } = {},
 ): Harness {
@@ -44,13 +45,12 @@ export function harnessOf(
       ? { correlationHeader: options.correlationHeader }
       : {}),
     ...(options.maxBodyBytes !== undefined ? { maxBodyBytes: options.maxBodyBytes } : {}),
-    ...(options.report !== undefined
-      ? { report: options.report as (error: unknown, context: never) => void }
-      : {}),
+    ...(options.report !== undefined ? { report: options.report } : {}),
     ...(options.refused !== undefined
       ? { refused: options.refused as (context: never, route: never) => void }
       : {}),
     config: async (given) => {
+      if (options.config !== undefined) return options.config();
       const { loadConfig, fromRecord } = await import("@middag-io/framework");
       return loadConfig({ schema: settings, sources: [fromRecord("environment", given)] });
     },
