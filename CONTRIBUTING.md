@@ -41,7 +41,10 @@ test/                      what belongs to no package
 
 - **The direction of the imports** is a table, in `scripts/boundaries.mjs` and in
   [AGENTS.md](./AGENTS.md). An import outside it fails the build, and so does a new
-  package or example that the table does not name.
+  package or example that the table does not name, a triple-slash reference to a package
+  outside it, and a symbolic link, which is refused by name and never followed. What a
+  workspace is comes from `workspaces` of the root manifest; a list that cannot be read,
+  or is not there at all, fails the build instead of guarding nothing in silence.
 - **The public surface is what `exports` lists**, and each entry is one file at the root of
   `src/`.
 - **The two packages share one version.**
@@ -63,10 +66,16 @@ exactly, because `typescript-eslint` 8 accepts only versions below 6.1.
 ## Install scripts
 
 `npm ci` only runs the `postinstall` of what `allowScripts` in `package.json` names, today
-`esbuild` and `workerd`, each by its exact version. They are the binary that Vitest uses
-and the Workers runtime. If npm warns that a version is not covered, read what changed,
-run `npm install-scripts approve <name>` and take the old entry out. Any other package is a
+`esbuild` and the two `workerd` of the tree — `wrangler` brings one and
+`@cloudflare/vitest-plugin` nests the other — each by its exact version. They are the
+binary that Vitest uses and the Workers runtime. `fsevents` is named `false`, which says no
+and is reviewed; a package left out is only unread. **A `npm warn install-scripts` in a
+clean `npm ci` is a thing to fix**: read what changed, run
+`npm install-scripts approve <name>` and take the old entry out. Any other package is a
 decision for the pull request to argue, not a step to repeat.
+
+The field is npm 11's, and Node.js 22 brings npm 10, which ignores it. The `node-22` job
+installs with `npm ci --ignore-scripts` for that reason.
 
 ## Tests first
 
