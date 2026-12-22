@@ -30,7 +30,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22.12
+          # The newest 22.x. `engines` accepts 22.12, which is what the packages need; the
+          # tools do not run there, because `undici` reads `zlib.createZstdDecompress` when
+          # it loads and that arrived in 22.15.
+          node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run build

@@ -2,7 +2,11 @@
 
 ## What you need
 
-Node.js 22.12 or later. `.nvmrc` holds `24`, which is what the CI uses.
+Node.js 22.15 or later to work here. `.nvmrc` holds `24`, which is what the CI uses. The
+packages themselves accept 22.12, which is what `engines` says, and the `node-22` job of
+the CI proves it; the tools do not run on 22.12, because `undici`, which the Workers plugin
+of Vitest brings, reads `zlib.createZstdDecompress` when it loads and that arrived in
+22.15.
 
 ```bash
 npm ci
