@@ -26,9 +26,17 @@ export interface Events {
 /**
  * Builds the events of an application from the listeners of its modules, in order.
  *
- * The list is read the first time something is emitted, and not here, so that an
- * application can hand these events to a module that it is still making. Nothing is
- * emitted while an application is being built.
+ * The list is still empty here: an application hands these events to a module while it is
+ * making it, and only then knows what that module listens to. `ready()` is called once the
+ * list is whole, and it is what reads it.
+ *
+ * Until then every emission is refused, loudly. It used to be read the first time
+ * something was emitted, which meant an emission from a module being built read an empty
+ * list, kept it, and left that application deaf to every event for the rest of its life,
+ * with nothing said anywhere.
  */
-export declare function eventsOf(listeners: readonly Listener[]): Events;
+export declare function eventsOf(listeners: readonly Listener[]): {
+    events: Events;
+    ready(): void;
+};
 //# sourceMappingURL=events.d.ts.map

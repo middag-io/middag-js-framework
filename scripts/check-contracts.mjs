@@ -35,6 +35,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** Where the two sides are put: inside the tree, so that `node_modules` is found above. */
 const WORK = join(root, "node_modules", ".contracts");
 
+/** A side that is one package and names no other, which is what a fixture pair is. */
+const THE_ONE = ".";
+
 const COMPILER = {
   strict: true,
   // The one that makes a function type compare its parameters strictly. Without it the
@@ -42,7 +45,10 @@ const COMPILER = {
   strictFunctionTypes: true,
   exactOptionalPropertyTypes: true,
   noEmit: true,
-  skipLibCheck: true,
+  // The `.d.ts` of the two sides are the subject here, not a library to be trusted: with
+  // `skipLibCheck` an import that resolved to nothing became `any` in silence, and the
+  // whole comparison said "nothing broken" while reading nothing at all.
+  skipLibCheck: false,
   target: ts.ScriptTarget.ES2022,
   module: ts.ModuleKind.ESNext,
   moduleResolution: ts.ModuleResolutionKind.Bundler,
@@ -362,14 +368,15 @@ function plainly(said, folder) {
     .join("/")
     .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return said
-    .replace(new RegExp(`import\\("${quoted}/(old|new)/[^"]*"\\)`, "g"), "$1")
+    .replace(new RegExp(`import\\("${quoted}/(old|new)(-plain)?/[^"]*"\\)`, "g"), "$1")
+    .replace(new RegExp(`${quoted}/(old|new)(-plain)?/`, "g"), "$1/")
     .replace(/\s+/g, " ")
     .trim();
 }
 
 /** One line of the file that is compiled, and what it was asked about. */
-function assignmentsOf(shared, grows, entry) {
-  const name = entry.replace(/\.d\.ts$/, "");
+function assignmentsOf(shared, grows, entry, where) {
+  const name = `${where}${entry.replace(/\.d\.ts$/, "")}`;
   const lines = [
     `import type * as Old from "./old/${name}";`,
     `import type * as New from "./new/${name}";`,
@@ -424,25 +431,44 @@ export function compareEntry({
   asMethods = false,
   grows = new Set(),
   entry = "index.d.ts",
+  pkg = THE_ONE,
 }) {
   const folder = join(WORK, where);
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
 
+  // A side is every package of it, because one of ours names another in its types: the
+  // adapter is written against the framework, and the copy has to find the copy of the
+  // same side. Reading the adapter alone left `Context` and `Logger` resolving to nothing.
+  const sideOf = (given) => (typeof given === "string" ? { [THE_ONE]: given } : given);
+  const oldSide = sideOf(oldFolder);
+  const newSide = sideOf(newFolder);
+
+  const lay = (side, into, options) => {
+    const siblings = {};
+    for (const name of Object.keys(side)) {
+      if (name === THE_ONE) continue;
+      siblings[`@middag-io/${name}`] = join(into, name, "index");
+    }
+    for (const [name, from] of Object.entries(side)) {
+      layOut(from, name === THE_ONE ? into : join(into, name), siblings, options);
+    }
+  };
+
   const oldOut = join(folder, "old");
   const newOut = join(folder, "new");
-  // A package of ours named inside the types means the copy of the same side.
-  layOut(oldFolder, oldOut, { "@middag-io/framework": join(oldOut, "index") }, { asMethods });
-  layOut(newFolder, newOut, { "@middag-io/framework": join(newOut, "index") }, { asMethods });
+  lay(oldSide, oldOut, { asMethods });
+  lay(newSide, newOut, { asMethods });
   // The same two sides again, with the brands off, where the nominal types are compared.
   const oldPlain = join(folder, "old-plain");
   const newPlain = join(folder, "new-plain");
   const plainly_ = { asMethods, keepTheBrand: false };
-  layOut(oldFolder, oldPlain, { "@middag-io/framework": join(oldPlain, "index") }, plainly_);
-  layOut(newFolder, newPlain, { "@middag-io/framework": join(newPlain, "index") }, plainly_);
+  lay(oldSide, oldPlain, plainly_);
+  lay(newSide, newPlain, plainly_);
 
-  const oldNames = exportsOf(join(oldOut, entry));
-  const newNames = exportsOf(join(newOut, entry));
+  const within = (out) => (pkg === THE_ONE ? join(out, entry) : join(out, pkg, entry));
+  const oldNames = exportsOf(within(oldOut));
+  const newNames = exportsOf(within(newOut));
   if (oldNames === undefined || newNames === undefined) {
     return {
       findings: [{ name: where, who: "the whole entry", said: "its types could not be read" }],
@@ -452,7 +478,10 @@ export function compareEntry({
   }
 
   const removed = [...oldNames.keys()].filter((name) => !newNames.has(name));
-  const nominal = new Set([...nominalNames(oldOut), ...nominalNames(newOut)]);
+  const nominal = new Set([
+    ...nominalNames(pkg === THE_ONE ? oldOut : join(oldOut, pkg)),
+    ...nominalNames(pkg === THE_ONE ? newOut : join(newOut, pkg)),
+  ]);
   const shared = [];
   const branded = [];
   const unreadable = [];
@@ -486,8 +515,9 @@ export function compareEntry({
   }
 
   const findings = [];
+  const inside = pkg === THE_ONE ? "" : `${pkg}/`;
   const run = (names, where, file) => {
-    const { text, asked } = assignmentsOf(names, grows, entry);
+    const { text, asked } = assignmentsOf(names, grows, entry, inside);
     const check = join(folder, file);
     writeFileSync(
       check,
@@ -509,8 +539,8 @@ export function compareEntry({
   if (branded.length > 0) run(branded, { old: "old-plain", new: "new-plain" }, "check-plain.ts");
 
   // Whether a type is impossible to write by hand is itself a contract.
-  const oldBrands = brandsOf(oldOut);
-  const newBrands = brandsOf(newOut);
+  const oldBrands = brandsOf(pkg === THE_ONE ? oldOut : join(oldOut, pkg));
+  const newBrands = brandsOf(pkg === THE_ONE ? newOut : join(newOut, pkg));
   for (const [name] of branded) {
     const was = (oldBrands.get(name) ?? []).join(", ");
     const now = (newBrands.get(name) ?? []).join(", ");
@@ -634,16 +664,27 @@ const calledDirectly =
 if (calledDirectly) {
   const temp = mkdtempSync(join(tmpdir(), "contracts-"));
   const grows = growableTypes(root);
+  const all = published(root);
   let breaks = 0;
   let unread = 0;
   try {
-    for (const one of published(root)) {
-      const side = sideAlreadyOut(one.name, one.folder, temp);
-      if (side === undefined) {
+    // Both sides whole, every package of each: one of ours names another in its types.
+    const sides = { old: {}, new: {} };
+    const from = [];
+    for (const one of all) {
+      const already = sideAlreadyOut(one.name, one.folder, temp);
+      if (already === undefined) {
         process.stderr.write(`\n== ${one.name} ==\n  there is nothing to compare against\n`);
         breaks += 1;
         continue;
       }
+      sides.old[one.folder] = already.folder;
+      sides.new[one.folder] = join(root, "packages", one.folder, "dist");
+      from.push(already.from);
+    }
+
+    for (const one of all) {
+      if (sides.old[one.folder] === undefined) continue;
       for (const { entry, file } of one.entries) {
         if (file === undefined) {
           process.stderr.write(
@@ -653,13 +694,19 @@ if (calledDirectly) {
           continue;
         }
         const result = compareEntry({
-          old: side.folder,
-          new: join(root, "packages", one.folder, "dist"),
+          old: sides.old,
+          new: sides.new,
           where: `${one.folder}${entry.replace(/[^a-z0-9]+/gi, "-")}`,
           entry: file,
+          pkg: one.folder,
           grows,
         });
-        breaks += report(process.stdout, { name: one.name, entry, from: side.from, result });
+        breaks += report(process.stdout, {
+          name: one.name,
+          entry,
+          from: [...new Set(from)].join(" and "),
+          result,
+        });
         unread += result.unreadable.length;
       }
     }

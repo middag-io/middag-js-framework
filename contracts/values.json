@@ -38,6 +38,7 @@
     "content_type_invalid",
     "correlation_id_invalid",
     "event_circular",
+    "event_while_building",
     "forbidden",
     "health_check_repeated",
     "internal_error",

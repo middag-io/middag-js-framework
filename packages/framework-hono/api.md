@@ -31,7 +31,7 @@ export interface Built {
 export function createHttpApp<Bindings extends object, Config, App extends Built>(options: {
     config(bindings: Bindings): Promise<LoadedConfig<Config>>;
     build(config: Config, bindings: Bindings): Promise<App>;
-    report?(error: unknown, context: Context): void;
+    report?(error: unknown, reported: Reported): void;
     log: Logger;
     ids?: Ids;
     correlationHeader?: string;
@@ -61,6 +61,14 @@ export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 // @public
 export function reply(status: 200 | 201 | 202, data: unknown): unknown;
+
+// @public
+export interface Reported {
+    // (undocumented)
+    context: Context | null;
+    // (undocumented)
+    phase: "config" | "start" | "request";
+}
 
 // @public
 export interface Route {
