@@ -39,6 +39,22 @@ jobs:
       - run: npm run build
       - run: npx vitest run --project node
 
+  hono-4:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # `hono` is a peer dependency with a range, and a range nobody tries is a guess.
+      - run: npm install --no-save --workspace @middag-io/framework-hono hono@4
+      - run: npm run build
+      - run: npx vitest run packages/framework-hono
+
   audit:
     runs-on: ubuntu-latest
     steps:
@@ -51,14 +67,15 @@ jobs:
 
   ci-gate:
     if: always()
-    needs: [check, node-22, audit]
+    needs: [check, node-22, hono-4, audit]
     runs-on: ubuntu-latest
     steps:
       - name: The other jobs have to succeed
         run: |
           if [ "${{ needs.check.result }}" != "success" ] \
             || [ "${{ needs.node-22.result }}" != "success" ] \
+            || [ "${{ needs.hono-4.result }}" != "success" ] \
             || [ "${{ needs.audit.result }}" != "success" ]; then
-            echo "check=${{ needs.check.result }} node-22=${{ needs.node-22.result }} audit=${{ needs.audit.result }}"
+            echo "check=${{ needs.check.result }} node-22=${{ needs.node-22.result }} hono-4=${{ needs.hono-4.result }} audit=${{ needs.audit.result }}"
             exit 1
           fi
