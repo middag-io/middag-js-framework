@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vitest";
@@ -9,6 +9,12 @@ type Finding = { file: string; specifier?: string; reason: string };
 
 function treeOf(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "boundaries-"));
+  // The manifest is what says where a workspace lives, so every tree has one. A test
+  // that wants another shape of `workspaces` writes its own `package.json` over this.
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ private: true, workspaces: ["packages/*", "examples/*"] }),
+  );
   for (const [where, text] of Object.entries(files)) {
     const file = join(root, where);
     mkdirSync(dirname(file), { recursive: true });
@@ -143,6 +149,115 @@ test("a workspace that has a row and no src folder is read as empty", () => {
   // script, written down in AGENTS.md.
   const root = treeOf({ "packages/framework/package.json": "{}\n" });
   expect(checkBoundaries(root)).toEqual([]);
+});
+
+test("a triple-slash reference to a package is an import like any other", () => {
+  // `ts.preProcessFile` answers these apart from the imports. While only `importedFiles`
+  // was read, this file took the types of hono with the check green and `tsc` happy:
+  // the types of any package in the tree were one comment away from any package.
+  const root = treeOf({
+    "packages/framework/src/index.ts": '/// <reference types="hono" />\nexport const a = 1;\n',
+  });
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.file).toBe("packages/framework/src/index.ts");
+  expect(findings[0]?.specifier).toBe("hono");
+});
+
+test("a triple-slash reference to a file may not leave the tree either", () => {
+  const root = treeOf({
+    "packages/framework/src/index.ts":
+      '/// <reference path="../../framework-hono/src/index.ts" />\nexport const a = 1;\n',
+  });
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.reason).toContain("leaves packages/framework/src");
+});
+
+test("a reference to a library of TypeScript is not a package", () => {
+  const root = treeOf({
+    "packages/framework/src/index.ts": '/// <reference lib="dom" />\nexport const a = 1;\n',
+  });
+  expect(checkBoundaries(root)).toEqual([]);
+});
+
+test("a workspace that is a symbolic link is refused", () => {
+  // `readdirSync` calls a link neither a folder nor a file, so what it pointed at was
+  // read by nobody and refused by nobody: a whole package outside the table, with the
+  // build green. Refused by name, and never followed — what it points at is outside the
+  // tree the table governs, and following would also let the walk go round in a circle.
+  const root = treeOf({
+    "packages/framework/src/index.ts": "export const a = 1;\n",
+    "outside/src/index.ts": 'import { Kysely } from "kysely";\nexport const a = Kysely;\n',
+  });
+  symlinkSync(join(root, "outside"), join(root, "packages", "framework-sql"));
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.file).toBe("packages/framework-sql");
+  expect(findings[0]?.reason).toContain("symbolic link");
+});
+
+test("a symbolic link inside a package is refused too", () => {
+  const root = treeOf({
+    "packages/framework/src/index.ts": "export const a = 1;\n",
+    "outside/secret.ts": 'import { Kysely } from "kysely";\nexport const a = Kysely;\n',
+  });
+  symlinkSync(join(root, "outside"), join(root, "packages", "framework", "src", "linked"));
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.file).toBe("packages/framework/src/linked");
+  expect(findings[0]?.reason).toContain("symbolic link");
+});
+
+test("a folder that the manifest does not name is no workspace", () => {
+  // `packages/node_modules` is what any install can leave behind, and reading the
+  // folders of `packages/` called it a workspace with no row and failed the build.
+  const root = treeOf({
+    "packages/framework/src/index.ts": "export const a = 1;\n",
+    "packages/node_modules/kysely/package.json": "{}\n",
+    "packages/node_modules/kysely/src/index.ts":
+      'import { Hono } from "hono";\nexport const a = Hono;\n',
+  });
+  expect(checkBoundaries(root)).toEqual([]);
+});
+
+test("the manifest is what says where a workspace lives", () => {
+  // A repository that adds a folder of workspaces gets the guard with it, and a folder
+  // the manifest does not name is not guarded by accident.
+  const root = treeOf({ "apps/site/src/index.ts": "export const a = 1;\n" });
+  expect(checkBoundaries(root)).toEqual([]);
+
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ private: true, workspaces: ["packages/*", "examples/*", "apps/*"] }),
+  );
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.file).toBe("apps/site");
+  expect(findings[0]?.reason).toContain("no row in the table");
+});
+
+test("a workspaces pattern this script cannot read is a finding, never a silence", () => {
+  const root = treeOf({ "packages/framework/src/index.ts": "export const a = 1;\n" });
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ private: true, workspaces: ["packages/*", "examples/**/pkg"] }),
+  );
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.file).toBe("examples/**/pkg");
+  expect(findings[0]?.reason).toContain("cannot read the workspaces pattern");
+});
+
+test("a plain path in workspaces names one workspace", () => {
+  const root = treeOf({ "tools/build/src/index.ts": "export const a = 1;\n" });
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ private: true, workspaces: ["packages/*", "examples/*", "tools/build"] }),
+  );
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.file).toBe("tools/build");
 });
 
 test("the repository itself stays within the table", () => {

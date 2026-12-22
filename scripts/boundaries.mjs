@@ -2,8 +2,12 @@
 // dependencies of its own row, and a relative import may not leave its own tree. A
 // workspace with no row is refused, so that a package added later cannot be left
 // unguarded by forgetting the table.
+//
+// Everything here fails closed. What the script cannot read it refuses by name: a
+// symbolic link, a `workspaces` pattern of a shape it does not know. A guard that
+// skips in silence is worse than no guard, because the build says yes for it.
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
@@ -48,23 +52,39 @@ export const AREAS = [
 
 const SOURCE = /\.(ts|tsx|mts|cts)$/;
 
-/** Where a workspace lives. Every folder found here needs its row in the table. */
-const WORKSPACES = ["packages", "examples"];
-
-function filesOf(folder) {
-  let entries;
+function entriesOf(folder) {
   try {
-    entries = readdirSync(folder, { withFileTypes: true });
+    return readdirSync(folder, { withFileTypes: true });
   } catch {
     return [];
   }
-  const found = [];
-  for (const entry of entries) {
+}
+
+/**
+ * The source files of a folder, and the symbolic links met on the way.
+ *
+ * A link is never followed. `readdirSync` answers `isSymbolicLink()` for one, and
+ * neither `isDirectory()` nor `isFile()`, so following it was never the behaviour:
+ * what a link pointed at was read by nobody and refused by nobody. It is a finding
+ * of its own now, because what it points at is by definition outside the tree the
+ * table governs, and a tree that walks links can also walk in a circle.
+ */
+function filesOf(folder) {
+  const files = [];
+  const links = [];
+  for (const entry of entriesOf(folder)) {
     const full = join(folder, entry.name);
-    if (entry.isDirectory()) found.push(...filesOf(full));
-    else if (entry.isFile() && SOURCE.test(entry.name)) found.push(full);
+    if (entry.isSymbolicLink()) {
+      links.push(full);
+    } else if (entry.isDirectory()) {
+      const inner = filesOf(full);
+      files.push(...inner.files);
+      links.push(...inner.links);
+    } else if (entry.isFile() && SOURCE.test(entry.name)) {
+      files.push(full);
+    }
   }
-  return found;
+  return { files, links };
 }
 
 /** `@scope/name/sub` and `name/sub` both answer the name of the package. */
@@ -73,14 +93,70 @@ export function packageOf(specifier) {
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
 }
 
-function foldersOf(root, where) {
-  let entries;
+/**
+ * The `workspaces` of the manifest at the root: the only list of what a workspace is.
+ *
+ * Reading the folders of `packages/` and `examples/` instead would both invent
+ * workspaces that npm does not have — `packages/node_modules` is a folder and never a
+ * workspace — and miss the ones it does, since a repository that adds `apps/*` to its
+ * manifest gets no guard from a list written here.
+ */
+function workspacePatterns(root) {
+  let manifest;
   try {
-    entries = readdirSync(resolve(root, where), { withFileTypes: true });
+    manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   } catch {
     return [];
   }
-  return entries.filter((entry) => entry.isDirectory()).map((entry) => `${where}/${entry.name}`);
+  const declared = Array.isArray(manifest.workspaces)
+    ? manifest.workspaces
+    : (manifest.workspaces?.packages ?? []);
+  return Array.isArray(declared) ? declared.filter((pattern) => typeof pattern === "string") : [];
+}
+
+/**
+ * The workspaces the manifest declares: `{ folders, links, unreadable }`.
+ *
+ * Two shapes are read, which is what npm's own manifest holds here: `folder/*`, and a
+ * plain path naming one workspace. Any other pattern is `unreadable` and becomes a
+ * finding — a pattern this script passes over in silence is a workspace it never
+ * guards, which is the failure the whole check exists for.
+ */
+export function workspacesOf(root) {
+  const folders = [];
+  const links = [];
+  const unreadable = [];
+
+  for (const pattern of workspacePatterns(root)) {
+    if (pattern.endsWith("/*")) {
+      const where = pattern.slice(0, -2);
+      if (where.includes("*")) {
+        unreadable.push(pattern);
+        continue;
+      }
+      for (const entry of entriesOf(resolve(root, where))) {
+        // npm never reads one as a workspace, and `packages/node_modules` is a folder
+        // that any install can leave behind.
+        if (entry.name === "node_modules") continue;
+        const folder = `${where}/${entry.name}`;
+        if (entry.isSymbolicLink()) links.push(folder);
+        else if (entry.isDirectory()) folders.push(folder);
+      }
+      continue;
+    }
+    if (pattern.includes("*")) {
+      unreadable.push(pattern);
+      continue;
+    }
+    const entry = entriesOf(resolve(root, dirname(pattern))).find(
+      (found) => found.name === basename(pattern),
+    );
+    if (entry === undefined) continue;
+    if (entry.isSymbolicLink()) links.push(pattern);
+    else if (entry.isDirectory()) folders.push(pattern);
+  }
+
+  return { folders, links, unreadable };
 }
 
 /**
@@ -94,22 +170,31 @@ function foldersOf(root, where) {
  */
 export function workspacesWithNoRow(root, areas = AREAS) {
   const covered = new Set(areas.map(({ area }) => area));
-  const missing = [];
-  for (const where of WORKSPACES) {
-    for (const folder of foldersOf(root, where)) {
-      if (!covered.has(`${folder}/src`)) missing.push(folder);
-    }
-  }
-  return missing;
+  return workspacesOf(root).folders.filter((folder) => !covered.has(`${folder}/src`));
 }
 
 export function checkBoundaries(root, areas = AREAS) {
   const findings = [];
+  const workspaces = workspacesOf(root);
 
   for (const folder of workspacesWithNoRow(root, areas)) {
     findings.push({
       file: folder,
       reason: "the workspace has no row in the table of imports",
+    });
+  }
+
+  for (const folder of workspaces.links) {
+    findings.push({
+      file: folder,
+      reason: "the workspace is a symbolic link, and what it points at is outside the table",
+    });
+  }
+
+  for (const pattern of workspaces.unreadable) {
+    findings.push({
+      file: pattern,
+      reason: "this script cannot read the workspaces pattern, so it guards nothing under it",
     });
   }
 
@@ -123,18 +208,32 @@ export function checkBoundaries(root, areas = AREAS) {
       continue;
     }
     // An area is a folder, or a single file when one file alone may import something.
-    const inArea = found.isDirectory() ? filesOf(areaFolder) : [areaFolder];
-    for (const file of inArea) {
+    const read = found.isDirectory() ? filesOf(areaFolder) : { files: [areaFolder], links: [] };
+    for (const link of read.links) {
+      findings.push({
+        file: relative(root, link).split(sep).join("/"),
+        reason: "a symbolic link is read by nobody, and what it points at is outside the table",
+      });
+    }
+    for (const file of read.files) {
       // A narrower area already answered for this file.
       const owner = areas.find((candidate) => {
         const folder = resolve(root, candidate.area) + sep;
         return (file + sep).startsWith(folder);
       });
       if (owner.area !== area) continue;
-      const read = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
+      const seen = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
+      // A triple-slash `/// <reference types="x" />` names a package as surely as an
+      // import does, and `preProcessFile` answers it apart from the imports, in
+      // `typeReferenceDirectives`. Reading only `importedFiles` left `packages/framework`
+      // able to take the types of any package in the tree with the check still green.
+      // `libReferenceDirectives` is left out on purpose: `/// <reference lib="dom" />`
+      // names a library of TypeScript itself, never a package.
       const named = [
-        ...read.importedFiles,
-        ...(read.ambientExternalModules ?? []).map((name) => ({ fileName: name })),
+        ...seen.importedFiles,
+        ...(seen.typeReferenceDirectives ?? []),
+        ...(seen.referencedFiles ?? []),
+        ...(seen.ambientExternalModules ?? []).map((name) => ({ fileName: name })),
       ];
       for (const { fileName: specifier } of named) {
         const where = relative(root, file).split(sep).join("/");
