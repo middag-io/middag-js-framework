@@ -58,6 +58,15 @@ switch (result.outcome) {
 error of ours even when the application loaded two copies of the package, because it reads a
 mark and not `instanceof`. A `code` that is not in `snake_case` is refused with a `TypeError`.
 
+**A structured clone is the other way out, and it does not call `toJSON`.** `postMessage`,
+the RPC of a Durable Object and `structuredClone` itself copy an error by reading its own
+`name`, `message`, `stack` and `cause`, whatever their enumerability. The cause of an
+`AppError` is held aside and is not a property of it, so **a clone carries no cause**. It
+does carry the `stack`, which no runtime lets us hold back: a stack is the shape of our
+code and never a value that was received. What else a clone keeps differs by runtime —
+Node.js drops `kind`, `code` and `fields`, the Workers runtime keeps them — and those are
+the same fields `toJSON` shows anyway.
+
 `ErrorKind`, `Outcome` and the change of an `Effect` can grow in a MINOR, so a `switch` over one
 of them needs a default case.
 

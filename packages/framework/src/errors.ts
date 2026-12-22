@@ -50,6 +50,13 @@ function hold(error: AppError, key: "fields" | "retryAfterSeconds", value: unkno
  * original in `cause`, which goes to the log and never to the answer.
  */
 export class AppError extends Error {
+  /**
+   * Held aside, and never an own property of the error. A structured clone of an error
+   * reads its `cause` whatever the enumerability, and `toJSON` never runs there, so this
+   * is what keeps the answer of another system inside the process it arrived in.
+   */
+  readonly #cause: unknown;
+
   /** What kind of thing went wrong. The web adapter turns it into a status. */
   readonly kind: ErrorKind;
   /** Stable, in `snake_case`, and read by a script. */
@@ -75,7 +82,8 @@ export class AppError extends Error {
     /** Goes to the log, never to the answer. */
     cause?: unknown;
   }) {
-    super(options.message, options.cause !== undefined ? { cause: options.cause } : undefined);
+    super(options.message);
+    this.#cause = options.cause;
 
     if (!CODE.test(options.code)) {
       throw new TypeError(
@@ -102,9 +110,15 @@ export class AppError extends Error {
     }
   }
 
+  /** Goes to the log, never to an answer. */
+  override get cause(): unknown {
+    return this.#cause;
+  }
+
   /**
-   * What may be shown. The `cause` and the `stack` never leave by here, so an error that is
-   * written as JSON, anywhere, carries nothing of the inside of the service.
+   * What may be shown. The `cause` and the `stack` never leave by here, so an error written
+   * as JSON carries nothing of the inside of the service. A structured clone does not go
+   * through here at all: it carries the message and the stack, and no cause.
    */
   toJSON(): PublicError {
     const shown: PublicError = { kind: this.kind, code: this.code, message: this.message };
