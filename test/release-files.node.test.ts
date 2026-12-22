@@ -6,11 +6,11 @@ const root = resolve(import.meta.dirname, "..");
 
 /** What Prettier itself says about a path, instead of reading `.prettierignore`. */
 function ignored(where: string): boolean {
-  const said = execFileSync(resolve(root, "node_modules", ".bin", "prettier"), [
-    "--file-info",
-    where,
-  ],
-  { cwd: root, encoding: "utf8" });
+  const said = execFileSync(
+    resolve(root, "node_modules", ".bin", "prettier"),
+    ["--file-info", where],
+    { cwd: root, encoding: "utf8" },
+  );
   return (JSON.parse(said) as { ignored: boolean }).ignored;
 }
 
