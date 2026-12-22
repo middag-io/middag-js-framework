@@ -3,7 +3,17 @@ import prettier from "eslint-config-prettier";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/coverage/**", "**/node_modules/**"] },
+  {
+    // `test/fixtures/contracts` holds the types of a release and small pairs of files that
+    // are meant to be odd: they are read by a script, never compiled into anything.
+    ignores: [
+      "**/dist/**",
+      "**/coverage/**",
+      "**/node_modules/**",
+      "test/fixtures/contracts/**",
+      "packages/*/api*.md",
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
