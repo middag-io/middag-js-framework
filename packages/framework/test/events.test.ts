@@ -217,3 +217,58 @@ test("a listener of one module reaches an event of another without importing it"
 function eventsOf(modules: Parameters<typeof createApplication>[0]["modules"]): Events {
   return createApplication({ modules }).events;
 }
+
+test("an event emitted while the application is being built is refused, and says so", async () => {
+  const heard: unknown[] = [];
+  let refused: unknown = null;
+
+  const application = createApplication({
+    modules: [
+      {
+        name: "support",
+        listeners: [on(invoicePaid, async (payload) => void heard.push(payload))],
+      },
+      (events) => {
+        refused = events
+          .emit(invoicePaid, { invoiceId: "while_building" }, aContext())
+          .then(() => "it answered")
+          .catch((error: unknown) => error);
+        return { name: "eager" };
+      },
+    ],
+  });
+
+  const error = (await refused) as AppError;
+  expect(isAppError(error)).toBe(true);
+  expect(error.code).toBe("event_while_building");
+  expect(error.kind).toBe("internal");
+  expect(error.message).toContain("invoice_paid");
+
+  // And the application is not deaf afterwards: the refusal costs that one emission only.
+  await application.events.emit(invoicePaid, { invoiceId: "inv_1" }, aContext());
+  await application.events.emit(invoicePaid, { invoiceId: "inv_2" }, aContext());
+  expect(heard).toEqual([{ invoiceId: "inv_1" }, { invoiceId: "inv_2" }]);
+});
+
+test("a module given the events of its application emits once the application is made", async () => {
+  const heard: unknown[] = [];
+  const application = createApplication({
+    modules: [
+      {
+        name: "support",
+        listeners: [on(invoicePaid, async (payload) => void heard.push(payload))],
+      },
+      (events) => ({
+        name: "billing",
+        listeners: [
+          on(receiptSent, async (payload, context) => {
+            await events.emit(invoicePaid, payload, context);
+          }),
+        ],
+      }),
+    ],
+  });
+
+  await application.events.emit(receiptSent, { invoiceId: "inv_9" }, aContext());
+  expect(heard).toEqual([{ invoiceId: "inv_9" }]);
+});
