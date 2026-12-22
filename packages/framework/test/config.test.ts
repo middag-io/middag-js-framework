@@ -367,3 +367,80 @@ test("an object with no prototype is frozen too", async () => {
   const loaded = await loadConfig({ schema, sources: [fromRecord("environment", {})] });
   expect(Object.isFrozen(loaded.values)).toBe(true);
 });
+
+test("the settings are frozen as deep as they are plain objects and arrays", async () => {
+  const schema = {
+    "~standard": {
+      version: 1,
+      vendor: "test",
+      validate: () => ({
+        value: { flat: "a", nested: { deep: "b", list: [{ of: "things" }] } },
+      }),
+    },
+  } as unknown as StandardSchemaV1;
+
+  const loaded = await loadConfig({ schema, sources: [fromRecord("environment", {})] });
+  const values = loaded.values as {
+    flat: string;
+    nested: { deep: string; list: { of: string }[] };
+  };
+
+  expect(() => {
+    values.flat = "z";
+  }).toThrow(TypeError);
+  expect(() => {
+    values.nested.deep = "z";
+  }).toThrow(TypeError);
+  expect(() => {
+    values.nested.list.push({ of: "more" });
+  }).toThrow(TypeError);
+  expect(() => {
+    values.nested.list[0]!.of = "z";
+  }).toThrow(TypeError);
+});
+
+test("a secret among the settings is left as it is, and still answers", async () => {
+  const kept = secret("SECRET-1");
+  const schema = {
+    "~standard": {
+      version: 1,
+      vendor: "test",
+      validate: () => ({ value: { key: kept, when: new Date("2026-12-22T00:00:00.000Z") } }),
+    },
+  } as unknown as StandardSchemaV1;
+
+  const loaded = await loadConfig({ schema, sources: [fromRecord("environment", {})] });
+  const values = loaded.values as { key: typeof kept; when: Date };
+
+  expect(values.key.reveal()).toBe("SECRET-1");
+  expect(values.when.toISOString()).toBe("2026-12-22T00:00:00.000Z");
+});
+
+test("a list that holds itself is frozen and does not go round for ever either", async () => {
+  const list: unknown[] = ["a"];
+  list.push(list);
+  const schema = {
+    "~standard": { version: 1, vendor: "test", validate: () => ({ value: { list } }) },
+  } as unknown as StandardSchemaV1;
+
+  const loaded = await loadConfig({ schema, sources: [fromRecord("environment", {})] });
+  const values = loaded.values as { list: unknown[] };
+
+  expect(Object.isFrozen(values.list)).toBe(true);
+  expect(values.list[1]).toBe(values.list);
+  expect(() => values.list.push("more")).toThrow(TypeError);
+});
+
+test("settings that point at themselves are frozen and do not go round for ever", async () => {
+  const round: Record<string, unknown> = { name: "itself" };
+  round["self"] = round;
+  const schema = {
+    "~standard": { version: 1, vendor: "test", validate: () => ({ value: round }) },
+  } as unknown as StandardSchemaV1;
+
+  const loaded = await loadConfig({ schema, sources: [fromRecord("environment", {})] });
+  const values = loaded.values as Record<string, unknown>;
+
+  expect(Object.isFrozen(values)).toBe(true);
+  expect(values["self"]).toBe(values);
+});

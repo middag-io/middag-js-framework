@@ -127,9 +127,21 @@ function inOrder<Routes>(modules: readonly Module<Routes>[]): Module<Routes>[] {
 }
 
 /**
- * A copy of a module, with its lists frozen. Freezing the module alone leaves what it holds
- * open, and what it holds is what gets read. The lists are copied for the same reason the
- * actor of a context is: they belong to who called.
+ * A copy of a health check, frozen. Its name is the key of the answer of `health()`, so a
+ * name that can be rewritten after the application was made is a report whose keys change
+ * under whoever reads them.
+ */
+function heldCheck(check: HealthCheck): HealthCheck {
+  return Object.freeze({ name: check.name, run: check.run.bind(check) });
+}
+
+/**
+ * A copy of a module, with its lists frozen and what they hold held. Freezing the module
+ * alone leaves what it holds open, and what it holds is what gets read. It is copied for
+ * the same reason the actor of a context is: it belongs to who called.
+ *
+ * A route and a listener are already frozen by `route()` and by `on()`, the only ways to
+ * make one. A health check is a plain object of the project, so it is held here.
  */
 function kept<Routes>(one: Module<Routes>): Module<Routes> {
   // Spread first, so that a field a later release adds is carried and not dropped here.
@@ -137,7 +149,7 @@ function kept<Routes>(one: Module<Routes>): Module<Routes> {
   if (one.requires !== undefined) copy.requires = Object.freeze([...one.requires]);
   if (one.routes !== undefined) copy.routes = Object.freeze([...one.routes]);
   if (one.listeners !== undefined) copy.listeners = Object.freeze([...one.listeners]);
-  if (one.health !== undefined) copy.health = Object.freeze([...one.health]);
+  if (one.health !== undefined) copy.health = Object.freeze(one.health.map(heldCheck));
   return Object.freeze(copy);
 }
 
@@ -164,7 +176,9 @@ export function createApplication<Routes = never>(options: {
 
   const modules = inOrder(given);
   const routes = modules.flatMap((one) => [...(one.routes ?? [])]);
-  const checks = modules.flatMap((one) => [...(one.health ?? [])]);
+  // Held here too: this is the list `health()` runs, and it is read after the modules
+  // were handed back to the project.
+  const checks = modules.flatMap((one) => (one.health ?? []).map(heldCheck));
   listening.push(...modules.flatMap((one) => [...(one.listeners ?? [])]));
   ready();
 

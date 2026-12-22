@@ -283,3 +283,42 @@ test("a listener added by a module given as a function is heard", async () => {
   await application.events.emit(noteCreated, null, aContext());
   expect(seen).toEqual(["heard"]);
 });
+
+test("a health check of an application is a copy, and its name cannot be rewritten", async () => {
+  const given = { name: "db", run: async (): Promise<"passed"> => "passed" };
+  const application = createApplication({ modules: [{ name: "store", health: [given] }] });
+  const [check] = application.modules[0]?.health ?? [];
+
+  expect(check?.name).toBe("db");
+  expect(check).not.toBe(given);
+  expect(() => {
+    (check as { name: string }).name = "something_else";
+  }).toThrow(TypeError);
+});
+
+test("renaming the check a project kept never moves the key of the report", async () => {
+  const given = { name: "db", run: async (): Promise<"passed"> => "passed" };
+  const application = createApplication({ modules: [{ name: "store", health: [given] }] });
+
+  given.name = "something_else";
+  const answer = await application.health(new AbortController().signal);
+
+  expect(Object.keys(answer.checks)).toEqual(["db"]);
+  expect(answer.status).toBe("passed");
+});
+
+test("a copied health check still runs as the project wrote it", async () => {
+  const counter = {
+    name: "db",
+    calls: 0,
+    async run(): Promise<"passed"> {
+      this.calls += 1;
+      return "passed";
+    },
+  };
+  const application = createApplication({ modules: [{ name: "store", health: [counter] }] });
+
+  await application.health(new AbortController().signal);
+
+  expect(counter.calls).toBe(1);
+});
