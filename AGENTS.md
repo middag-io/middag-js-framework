@@ -36,7 +36,9 @@ npm test           # tsc -b && vitest run, in the projects node and workers
 
 `scripts/boundaries.mjs` reads every file of `packages/*/src` and `examples/*/src` with
 `ts.preProcessFile` and fails when an import that is not relative is outside this table. A
-relative import that leaves its own tree also fails.
+relative import that leaves its own tree also fails. A triple-slash
+`/// <reference types="x" />` names a package as surely as an import does and is read the
+same way; `/// <reference lib="dom" />` names a library of TypeScript and is not a package.
 
 | Where                              | May import                                                        |
 | ---------------------------------- | ----------------------------------------------------------------- |
@@ -47,11 +49,18 @@ relative import that leaves its own tree also fails.
 | the rest of `examples/service/src` | the two packages, `hono`, `zod`, `@hono/node-server`              |
 
 A new row is a decision, not a fix: it widens what a project depends on. A workspace with
-no row is refused by name: the script reads the folders of `packages/` and `examples/`, so
-a package added later cannot be left unguarded by forgetting the table. A row covers a
+no row is refused by name, so a package added later cannot be left unguarded by forgetting
+the table. What a workspace is comes from `workspaces` of the manifest at the root, the
+same list npm reads: a repository that adds a folder of workspaces gets the guard with it,
+and a `packages/node_modules` that an install leaves behind is not mistaken for one. A
+pattern of a shape the script cannot read is a finding, never a silence. A row covers a
 workspace only when it reads the whole of its `src`; the row for a single file, which is
-how `log.ts` alone sees LogTape, does not count as cover. A workspace whose sources live
-outside `src/` is read by nobody, and the script does not say so: that is its one limit.
+how `log.ts` alone sees LogTape, does not count as cover.
+
+A symbolic link is refused by name and never followed, whether it is a workspace or sits
+inside one: what it points at is outside the tree the table governs, and a walk that
+follows links can also walk in a circle. A workspace whose sources live outside `src/` is
+read by nobody, and the script does not say so: that is its one limit.
 
 ## Tests
 
@@ -82,7 +91,18 @@ the two, `npm test` has no runtime to run in. They are named in `allowScripts` o
 `package.json`, each with its exact version, so that `npm ci` on the CI approves exactly
 what was approved here and nothing else.
 
+The tree holds **two** `workerd`: the one `wrangler` brings and the one
+`@cloudflare/vitest-plugin` nests under itself. Both are named. `fsevents` is named with
+`false`: it is the file watcher of macOS, nothing here needs its binary, and an entry that
+says no is reviewed where a silence is only unread. **An `npm ci` that prints
+`npm warn install-scripts` is the field out of date with the lock file, and it is a thing
+to fix, never to read past.**
+
 When one of them changes version, the entry stops matching and npm warns. Read what
 changed, then `npm install-scripts approve <name>` and remove the old entry. Approving a
-package that is not one of these two is a decision, not a fix: a `postinstall` runs with
-the rights of whoever installs.
+package that is not one of these is a decision, not a fix: a `postinstall` runs with the
+rights of whoever installs.
+
+The field is npm 11's. Node.js 22 brings npm 10, which passes it over in silence, so the
+`node-22` job of the CI installs with `npm ci --ignore-scripts`: that job builds and runs
+the Node.js tests, and neither needs an install script.
