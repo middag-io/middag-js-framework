@@ -48,8 +48,10 @@ test("a relative import may not leave the package", () => {
 
 test("a tree with only allowed imports passes", () => {
   const root = treeOf({
-    "packages/framework/src/index.ts":
+    // Only `log.ts` may see LogTape, so that is where the import lives.
+    "packages/framework/src/log.ts":
       'import { getLogger } from "@logtape/logtape";\nexport { getLogger };\n',
+    "packages/framework/src/index.ts": 'export { getLogger } from "./log.js";\n',
     "packages/framework-hono/src/index.ts":
       'import { Hono } from "hono";\nimport { VERSION } from "@middag-io/framework";\nexport { Hono, VERSION };\n',
     "examples/service/src/domain/note.ts":
@@ -64,4 +66,25 @@ test("the repository itself stays within the table", () => {
   // The synthetic trees above prove that the script refuses. This proves that what is
   // committed passes it, which is what `npm run check` has to hold.
   expect(checkBoundaries(resolve(import.meta.dirname, ".."))).toEqual([]);
+});
+
+test("only log.ts may import LogTape", () => {
+  const root = treeOf({
+    "packages/framework/src/log.ts":
+      'import { redactByField } from "@logtape/redaction";\nexport { redactByField };\n',
+    "packages/framework/src/config.ts":
+      'import { getLogger } from "@logtape/logtape";\nexport { getLogger };\n',
+  });
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.file).toBe("packages/framework/src/config.ts");
+  expect(findings[0]?.specifier).toBe("@logtape/logtape");
+});
+
+test("a file area that is not there is passed over", () => {
+  // `packages/framework/src/log.ts` is a row of the table; a tree without it still answers.
+  const root = treeOf({
+    "packages/framework-hono/src/index.ts": 'import { Hono } from "hono";\nexport { Hono };\n',
+  });
+  expect(checkBoundaries(root)).toHaveLength(0);
 });
