@@ -43,6 +43,13 @@ const FOUND: { name: string; who: string; about: string }[] = [
   { name: "answer-may-be-null", who: "who uses it", about: "Store" },
   { name: "new-value-in-answer", who: "who uses it", about: "Store" },
   { name: "list-loses-a-value", who: "who implements it", about: "ErrorKind" },
+  // Reached by holding a generic type at a probe type of the check's own.
+  { name: "a-generic-type", who: "who implements it", about: "Holder" },
+  // Reached by `typeof`, which keeps the parameters of a generic function.
+  { name: "a-generic-function", who: "who calls it", about: "make" },
+  // Reached by taking the brand off both sides and comparing the brands apart.
+  { name: "a-brand-added", who: "who implements it", about: "Route" },
+  { name: "a-brand-removed", who: "who uses it", about: "Route" },
 ];
 
 const QUIET = ["optional-field-added", "comment-changed", "nothing-changed", "list-gains-a-value"];
@@ -83,29 +90,41 @@ test(
 );
 
 test(
-  "a type with parameters of its own is listed by name, never passed over",
+  "a generic type is held at a probe, and a generic function compared as it is",
   () => {
-    // The silence that matters: a type nobody compared has to be said out loud. `Plain`,
-    // beside it, is compared, so the whole entry is not given up on either.
-    const result = compare("a-generic-type");
-    expect(result.unreadable.map((one) => one.name)).toEqual(["Holder"]);
-    expect(result.unreadable[0]?.why).toContain("parameters of its own");
+    // Both were on the list of what could not be compared, and neither had to be. A type
+    // that takes parameters is held at a probe type of the check's own; a function keeps
+    // its parameters through `typeof`, and two generic signatures are compared without
+    // losing what is inside them — measured, after a first reading that said otherwise on
+    // a fixture whose parameter was never used.
+    expect(compare("a-generic-type").unreadable).toEqual([]);
+    expect(compare("a-generic-function").unreadable).toEqual([]);
+  },
+  SLOW,
+);
+
+test(
+  "a parameter with a constraint is the one shape still out of reach",
+  () => {
+    // The constraint names a type this check file cannot name, and inventing a value for
+    // it would compare a type nobody has. It is said by name, which is the whole point.
+    const result = compare("a-constrained-parameter");
+    expect(result.unreadable.map((one) => one.name)).toEqual(["Boxed"]);
+    expect(result.unreadable[0]?.why).toContain("constraint");
     expect(result.findings).toEqual([]);
   },
   SLOW,
 );
 
 test(
-  "a function with parameters of its own is listed by name, not counted as checked",
+  "the brand of a type is compared apart from its shape",
   () => {
-    // Measured on `createApplication` of this repository, and kept here as a pair: the same
-    // narrowing of a parameter is found on a plain function and missed on a generic one,
-    // because TypeScript relates two generic signatures by unifying their parameters. The
-    // honest answer is the name on the list, not a check that reports nothing and looks like
-    // a pass.
-    const result = compare("a-generic-function");
-    expect(result.unreadable.map((one) => one.name).sort()).toEqual(["Mod", "make"]);
-    expect(result.findings.map((finding) => finding.name)).toEqual(["plain"]);
+    // Taking the brand off is what lets the rest of a nominal type be compared at all. It
+    // would also hide a brand coming or going, which is a contract of its own: gaining one
+    // takes away everybody's ability to write one by hand. So the brands are compared on
+    // their own, in both directions.
+    expect(compare("a-brand-added").findings[0]?.said).toContain("nobody else can make one");
+    expect(compare("a-brand-removed").findings[0]?.said).toContain("impossible to write by hand");
   },
   SLOW,
 );
@@ -154,8 +173,7 @@ test("every pair in the folder is a case this file knows", () => {
     ...FOUND.map((one) => one.name),
     ...QUIET,
     "type-removed",
-    "a-generic-type",
-    "a-generic-function",
+    "a-constrained-parameter",
   ].sort();
   expect(folders).toEqual(known);
 });
