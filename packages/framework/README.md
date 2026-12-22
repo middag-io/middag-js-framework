@@ -61,4 +61,43 @@ mark and not `instanceof`. A `code` that is not in `snake_case` is refused with 
 `ErrorKind`, `Outcome` and the change of an `Effect` can grow in a MINOR, so a `switch` over one
 of them needs a default case.
 
+## Configuration and secret
+
+Every value comes from `loadConfig`. The first source that has a name wins, even when the
+value is `null`, `false` or empty: a missing key and an empty value are different things. The
+schema is of the application, from any library that follows
+[Standard Schema](https://standardschema.dev/), so this package depends on none. A wrong
+setting stops the service at the start, and says which name is wrong without its value.
+
+```ts
+import { fromRecord, isSecret, loadConfig } from "@middag-io/framework";
+import type { Secret } from "@middag-io/framework";
+import { z } from "zod";
+
+const { values, explain } = await loadConfig({
+  schema: z.object({
+    port: z.number(),
+    // A name in `secrets` is a `Secret` before the schema runs.
+    databaseUrl: z.custom<Secret>(isSecret),
+  }),
+  // The first one wins.
+  sources: [
+    { name: "flag", read: () => new Map([["port", { value: 7070, place: "--port" }]]) },
+    fromRecord("environment", { port: 8080, databaseUrl: process.env["DATABASE_URL"] }),
+  ],
+  secrets: ["databaseUrl"],
+});
+
+values.port; // 7070
+values.databaseUrl.reveal(); // the only way to the value
+`${values.databaseUrl}`; // "[redacted]", and so does JSON.stringify and the log
+explain(); // [{ name: "databaseUrl", origin: "environment", overridden: [] }, ...]
+```
+
+A setting that does not pass throws one `AppError` with `kind: "not_configured"`,
+`code: "config_invalid"` and, in `fields`, every path that is wrong, in alphabetical order.
+What the schema library said is kept nowhere, not even in `cause`, because its message can
+repeat the value it received. `explain()` says who won, over whom and where, and carries no
+value, secret or not.
+
 Apache-2.0. The rest of the parts arrive one issue at a time.
