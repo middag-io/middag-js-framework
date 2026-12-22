@@ -53,9 +53,15 @@ no row is refused by name, so a package added later cannot be left unguarded by 
 the table. What a workspace is comes from `workspaces` of the manifest at the root, the
 same list npm reads: a repository that adds a folder of workspaces gets the guard with it,
 and a `packages/node_modules` that an install leaves behind is not mistaken for one. A
-pattern of a shape the script cannot read is a finding, never a silence. A row covers a
-workspace only when it reads the whole of its `src`; the row for a single file, which is
-how `log.ts` alone sees LogTape, does not count as cover.
+pattern of a shape the script cannot read is a finding, never a silence, and so is a
+pattern that names no folder, which is nearly always a typo. `!packages/one` is refused
+rather than read: npm takes it as an exclusion, and a guard that guessed would take a
+workspace **out** of the guard on its own reading of somebody else's rule. **No list at
+all — no `package.json`, one that is not JSON, or no `workspaces` in it — is a finding
+too**, because without the list the script reads nothing and would answer that every
+import is fine. A declared empty list is a repository that has no workspaces, and is no
+finding. A row covers a workspace only when it reads the whole of its `src`; the row for
+a single file, which is how `log.ts` alone sees LogTape, does not count as cover.
 
 A symbolic link is refused by name and never followed, whether it is a workspace or sits
 inside one: what it points at is outside the tree the table governs, and a walk that

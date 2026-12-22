@@ -94,40 +94,103 @@ export function packageOf(specifier) {
 }
 
 /**
+ * The manifest at the root, or why there is none to read.
+ *
+ * A file that is not there and a file that is not JSON are two different things to go
+ * and fix, so they are two different answers.
+ */
+function manifestOf(root) {
+  let text;
+  try {
+    text = readFileSync(resolve(root, "package.json"), "utf8");
+  } catch {
+    return { why: "there is no package.json at the root to read the workspaces from" };
+  }
+  try {
+    return { manifest: JSON.parse(text) };
+  } catch {
+    return { why: "the package.json at the root is not JSON, so its workspaces cannot be read" };
+  }
+}
+
+/**
  * The `workspaces` of the manifest at the root: the only list of what a workspace is.
  *
  * Reading the folders of `packages/` and `examples/` instead would both invent
  * workspaces that npm does not have — `packages/node_modules` is a folder and never a
  * workspace — and miss the ones it does, since a repository that adds `apps/*` to its
  * manifest gets no guard from a list written here.
+ *
+ * `{ patterns, unreadable, noList }`. An empty list of workspaces is a repository that
+ * declares none, and is no finding. **No list at all is a finding**: without it this
+ * script reads nothing and answers that every import is fine, which is the one answer
+ * it must never give by accident.
  */
 function workspacePatterns(root) {
-  let manifest;
-  try {
-    manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
-  } catch {
-    return [];
+  const { manifest, why } = manifestOf(root);
+  if (why !== undefined) return { patterns: [], unreadable: [], noList: why };
+
+  if (manifest.workspaces === undefined) {
+    return {
+      patterns: [],
+      unreadable: [],
+      noList: "the package.json at the root declares no workspaces",
+    };
   }
+  // npm takes a list; yarn also takes `{ packages: [...] }`. Anything else is a field
+  // that is there and says nothing this script can read, which is not the same as a
+  // field that is not there.
   const declared = Array.isArray(manifest.workspaces)
     ? manifest.workspaces
-    : (manifest.workspaces?.packages ?? []);
-  return Array.isArray(declared) ? declared.filter((pattern) => typeof pattern === "string") : [];
+    : manifest.workspaces?.packages;
+  if (!Array.isArray(declared)) {
+    return {
+      patterns: [],
+      unreadable: [],
+      noList: "the workspaces of the package.json at the root is not a list",
+    };
+  }
+
+  const patterns = [];
+  const unreadable = [];
+  for (const pattern of declared) {
+    if (typeof pattern === "string") patterns.push(pattern);
+    else unreadable.push(JSON.stringify(pattern));
+  }
+  return { patterns, unreadable, noList: undefined };
 }
 
 /**
- * The workspaces the manifest declares: `{ folders, links, unreadable }`.
+ * The workspaces the manifest declares:
+ * `{ folders, links, unreadable, absent, noList }`.
  *
  * Two shapes are read, which is what npm's own manifest holds here: `folder/*`, and a
  * plain path naming one workspace. Any other pattern is `unreadable` and becomes a
  * finding — a pattern this script passes over in silence is a workspace it never
  * guards, which is the failure the whole check exists for.
+ *
+ * `!packages/one` is one of those. npm reads it as an exclusion and this script does
+ * not read it at all, and the two ways of being wrong are not the same: guessing at it
+ * would take a workspace **out** of the guard on this script's own reading of somebody
+ * else's rule, which is the one mistake a guard may not make. It is refused by name,
+ * and whoever needs the shape teaches the script to read it.
+ *
+ * A plain path naming a folder that is not there is `absent`: npm refuses such a
+ * workspace outright, so it is nearly always a typo, and a typo that reads as "nothing
+ * to guard here" is how a workspace goes unread.
  */
 export function workspacesOf(root) {
+  const declared = workspacePatterns(root);
   const folders = [];
   const links = [];
-  const unreadable = [];
+  const unreadable = [...declared.unreadable];
+  const absent = [];
 
-  for (const pattern of workspacePatterns(root)) {
+  for (const pattern of declared.patterns) {
+    if (pattern.startsWith("!") || pattern.includes("**")) {
+      unreadable.push(pattern);
+      continue;
+    }
     if (pattern.endsWith("/*")) {
       const where = pattern.slice(0, -2);
       if (where.includes("*")) {
@@ -151,12 +214,16 @@ export function workspacesOf(root) {
     const entry = entriesOf(resolve(root, dirname(pattern))).find(
       (found) => found.name === basename(pattern),
     );
-    if (entry === undefined) continue;
+    if (entry === undefined) {
+      absent.push(pattern);
+      continue;
+    }
     if (entry.isSymbolicLink()) links.push(pattern);
     else if (entry.isDirectory()) folders.push(pattern);
+    else absent.push(pattern);
   }
 
-  return { folders, links, unreadable };
+  return { folders, links, unreadable, absent, noList: declared.noList };
 }
 
 /**
@@ -195,6 +262,20 @@ export function checkBoundaries(root, areas = AREAS) {
     findings.push({
       file: pattern,
       reason: "this script cannot read the workspaces pattern, so it guards nothing under it",
+    });
+  }
+
+  for (const pattern of workspaces.absent) {
+    findings.push({
+      file: pattern,
+      reason: "the workspaces pattern names no folder, so the workspace it meant is unread",
+    });
+  }
+
+  if (workspaces.noList !== undefined) {
+    findings.push({
+      file: "package.json",
+      reason: `${workspaces.noList}, so no workspace of this tree is guarded`,
     });
   }
 

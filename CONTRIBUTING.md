@@ -42,7 +42,9 @@ test/                      what belongs to no package
 - **The direction of the imports** is a table, in `scripts/boundaries.mjs` and in
   [AGENTS.md](./AGENTS.md). An import outside it fails the build, and so does a new
   package or example that the table does not name, a triple-slash reference to a package
-  outside it, and a symbolic link, which is refused by name and never followed.
+  outside it, and a symbolic link, which is refused by name and never followed. What a
+  workspace is comes from `workspaces` of the root manifest; a list that cannot be read,
+  or is not there at all, fails the build instead of guarding nothing in silence.
 - **The public surface is what `exports` lists**, and each entry is one file at the root of
   `src/`.
 - **The two packages share one version.**

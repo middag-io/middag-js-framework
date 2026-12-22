@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vitest";
@@ -258,6 +258,89 @@ test("a plain path in workspaces names one workspace", () => {
   const findings = checkBoundaries(root) as Finding[];
   expect(findings).toHaveLength(1);
   expect(findings[0]?.file).toBe("tools/build");
+});
+
+test("a tree with no list of workspaces to read says so", () => {
+  // The silence this guards against is its own: without the list the script reads no
+  // workspace at all and answers that every import is fine, which is the one answer it
+  // must never give by accident. Each way of having no list is its own sentence,
+  // because each is a different thing to go and fix.
+  const evil = {
+    "packages/evil/src/index.ts": 'import { Kysely } from "kysely";\nexport const a = Kysely;\n',
+  };
+  const cases: [string, string | undefined, string][] = [
+    ["no manifest at all", undefined, "there is no package.json at the root"],
+    ["a manifest that is not JSON", "{ not json", "is not JSON"],
+    ["a manifest with no workspaces", '{ "private": true }', "declares no workspaces"],
+    [
+      "workspaces that is not a list",
+      '{ "private": true, "workspaces": "packages/*" }',
+      "is not a list",
+    ],
+  ];
+
+  for (const [name, manifest, said] of cases) {
+    const root = treeOf(evil);
+    if (manifest === undefined) rmSync(join(root, "package.json"));
+    else writeFileSync(join(root, "package.json"), manifest);
+
+    const findings = checkBoundaries(root) as Finding[];
+    expect(findings, name).toHaveLength(1);
+    expect(findings[0]?.file, name).toBe("package.json");
+    expect(findings[0]?.reason, name).toContain(said);
+    expect(findings[0]?.reason, name).toContain("no workspace of this tree is guarded");
+  }
+});
+
+test("a declared empty list of workspaces is no finding", () => {
+  // A repository may have none. That is a list that says so, not a list that is missing.
+  const root = treeOf({});
+  writeFileSync(join(root, "package.json"), JSON.stringify({ private: true, workspaces: [] }));
+  expect(checkBoundaries(root)).toEqual([]);
+});
+
+test("an exclusion in workspaces is refused, never guessed at", () => {
+  // npm reads `!packages/evil` as an exclusion and this script does not read it at all.
+  // Guessing would take a workspace out of the guard on this script's reading of
+  // somebody else's rule, which is the one mistake a guard may not make.
+  const root = treeOf({
+    "packages/framework/src/index.ts": "export const a = 1;\n",
+    "packages/evil/src/index.ts": 'import { Kysely } from "kysely";\nexport const a = Kysely;\n',
+  });
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ private: true, workspaces: ["packages/*", "!packages/evil"] }),
+  );
+  const findings = checkBoundaries(root) as Finding[];
+  // The exclusion itself, and `packages/evil`, which is still read because it was not
+  // taken out of the walk.
+  expect(findings.map((finding) => finding.file)).toEqual(["packages/evil", "!packages/evil"]);
+  expect(findings[1]?.reason).toContain("cannot read the workspaces pattern");
+});
+
+test("a workspaces pattern that names no folder is a finding", () => {
+  // npm refuses such a workspace outright, so it is nearly always a typo — and a typo
+  // that reads as "nothing to guard here" is how a workspace goes unread.
+  const root = treeOf({ "packages/framework/src/index.ts": "export const a = 1;\n" });
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ private: true, workspaces: ["packages/*", "tools/typo"] }),
+  );
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.file).toBe("tools/typo");
+  expect(findings[0]?.reason).toContain("names no folder");
+});
+
+test("an entry of workspaces that is not a name is refused too", () => {
+  const root = treeOf({ "packages/framework/src/index.ts": "export const a = 1;\n" });
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ private: true, workspaces: ["packages/*", { packages: "evil" }] }),
+  );
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.reason).toContain("cannot read the workspaces pattern");
 });
 
 test("the repository itself stays within the table", () => {
