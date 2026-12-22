@@ -922,6 +922,8 @@ export interface Mailer {
     refused: readonly { address: string; later: boolean }[];
   }>;
 }
+// Only the shape. No release has it yet: the framework keeps no
+// password, and a person signs in at a provider
 export interface PasswordHasher {
   hash(password: Secret): Promise<string>;
   verify(password: Secret, hash: string): Promise<{ ok: boolean; rehash: boolean }>;
