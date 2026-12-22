@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 // @ts-expect-error -- the script is JavaScript and has no types of its own.
 import { checkBoundaries } from "../scripts/boundaries.mjs";
 
-type Finding = { file: string; specifier: string; reason: string };
+type Finding = { file: string; specifier?: string; reason: string };
 
 function treeOf(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "boundaries-"));
@@ -60,6 +60,89 @@ test("a tree with only allowed imports passes", () => {
       'import { Hono } from "hono";\nimport { z } from "zod";\nimport { VERSION } from "./domain/note.js";\nexport { Hono, z, VERSION };\n',
   });
   expect(checkBoundaries(root)).toHaveLength(0);
+});
+
+test("a workspace with no row in the table is refused", () => {
+  // The table is a list, so a package added later is guarded only if somebody remembers
+  // it. Reading the folders is what turns forgetting into a red build.
+  const root = treeOf({
+    "packages/framework-sql/src/index.ts":
+      'import { Kysely } from "kysely";\nexport const a = Kysely;\n',
+  });
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.file).toBe("packages/framework-sql");
+  expect(findings[0]?.reason).toContain("no row in the table");
+});
+
+test("an example with no row in the table is refused too", () => {
+  const root = treeOf({ "examples/second/src/app.ts": "export const a = 1;\n" });
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.file).toBe("examples/second");
+});
+
+test("a workspace that has a row is read, and not only accepted", () => {
+  // The row has to be the thing that lets it through, not the mere presence of a folder.
+  const root = treeOf({
+    "packages/framework/src/index.ts":
+      'import { env } from "cloudflare:workers";\nexport const a = env;\n',
+  });
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.specifier).toBe("cloudflare:workers");
+});
+
+test("the file that has its own row is read like any other", () => {
+  // Its row widens what it may import; it does not take it out of the reading. Without
+  // this, a row for one file could quietly become a hole where nobody looks at all.
+  const root = treeOf({
+    "packages/framework/src/log.ts": 'import { Hono } from "hono";\nexport { Hono };\n',
+  });
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.file).toBe("packages/framework/src/log.ts");
+  expect(findings[0]?.specifier).toBe("hono");
+});
+
+test("a relative import may not leave the tree, not even from the file with its own row", () => {
+  const root = treeOf({
+    "packages/framework/src/log.ts": 'import { a } from "../../other/src/a.js";\nexport { a };\n',
+  });
+  const findings = checkBoundaries(root) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.reason).toContain("leaves packages/framework/src");
+});
+
+test("a workspace that only a row for one file covers is refused", () => {
+  // A row for a single file reads that file and nothing else, so `config.ts` below would
+  // never be looked at. Covering a workspace means reading the whole of its `src`, and
+  // this holds whatever order the rows of the table happen to be in.
+  const root = treeOf({
+    "packages/framework/src/log.ts":
+      'import { getLogger } from "@logtape/logtape";\nexport { getLogger };\n',
+    "packages/framework/src/config.ts":
+      'import { env } from "cloudflare:workers";\nexport const a = env;\n',
+  });
+  const onlyOneFile = [
+    {
+      area: "packages/framework/src/log.ts",
+      tree: "packages/framework/src",
+      allow: ["@logtape/logtape"],
+    },
+  ];
+  const findings = checkBoundaries(root, onlyOneFile) as Finding[];
+  expect(findings).toHaveLength(1);
+  expect(findings[0]?.file).toBe("packages/framework");
+  expect(findings[0]?.reason).toContain("no row in the table");
+});
+
+test("a workspace that has a row and no src folder is read as empty", () => {
+  // Nothing to read is not the same as nothing read: the row says who governs it, and
+  // there are no sources. A workspace whose code lives outside `src/` is a limit of the
+  // script, written down in AGENTS.md.
+  const root = treeOf({ "packages/framework/package.json": "{}\n" });
+  expect(checkBoundaries(root)).toEqual([]);
 });
 
 test("the repository itself stays within the table", () => {
