@@ -33,6 +33,15 @@ export interface Context {
   signal: AbortSignal;
 }
 
+/**
+ * A copy of who is acting, frozen. A copy, because the object belongs to who called and is
+ * not ours to freeze; frozen, because a context that can be changed halfway through a
+ * request is a context that says one thing to the access and another to the log.
+ */
+function heldActor(actor: Actor): Actor {
+  return Object.freeze({ type: actor.type, id: actor.id });
+}
+
 /** A signal that never aborts, for a run that nobody can stop. */
 function neverStops(): AbortSignal {
   return new AbortController().signal;
@@ -61,7 +70,8 @@ export function createContext(options: {
     });
   }
 
-  const actor = options.actor ?? null;
+  const given = options.actor ?? null;
+  const actor = given === null ? null : heldActor(given);
   if (options.realActor !== undefined && actor === null) {
     throw new AppError({
       kind: "internal",
@@ -80,6 +90,6 @@ export function createContext(options: {
     signal: options.signal ?? neverStops(),
   };
   // Absent, and not a key holding `undefined`, when nobody acts in the name of anybody.
-  if (options.realActor !== undefined) context.realActor = options.realActor;
+  if (options.realActor !== undefined) context.realActor = heldActor(options.realActor);
   return Object.freeze(context);
 }

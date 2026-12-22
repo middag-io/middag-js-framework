@@ -126,6 +126,21 @@ function inOrder<Routes>(modules: readonly Module<Routes>[]): Module<Routes>[] {
   return ordered;
 }
 
+/**
+ * A copy of a module, with its lists frozen. Freezing the module alone leaves what it holds
+ * open, and what it holds is what gets read. The lists are copied for the same reason the
+ * actor of a context is: they belong to who called.
+ */
+function kept<Routes>(one: Module<Routes>): Module<Routes> {
+  // Spread first, so that a field a later release adds is carried and not dropped here.
+  const copy: Module<Routes> = { ...one };
+  if (one.requires !== undefined) copy.requires = Object.freeze([...one.requires]);
+  if (one.routes !== undefined) copy.routes = Object.freeze([...one.routes]);
+  if (one.listeners !== undefined) copy.listeners = Object.freeze([...one.listeners]);
+  if (one.health !== undefined) copy.health = Object.freeze([...one.health]);
+  return Object.freeze(copy);
+}
+
 /** Puts the modules in order, refuses a list that does not fit, and answers what to run. */
 export function createApplication<Routes = never>(options: {
   modules: readonly Module<Routes>[];
@@ -142,7 +157,7 @@ export function createApplication<Routes = never>(options: {
   const checks = modules.flatMap((one) => [...(one.health ?? [])]);
 
   return Object.freeze({
-    modules: Object.freeze(modules.map((one) => Object.freeze({ ...one }))),
+    modules: Object.freeze(modules.map(kept)),
     routes: Object.freeze(routes),
     events: eventsOf(listeners),
     health: (signal: AbortSignal) => runHealth(checks, signal),

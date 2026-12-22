@@ -122,3 +122,32 @@ test("every origin is taken, and a context without one does not compile", () => 
   // @ts-expect-error -- `origin` is required and has no default.
   expect(() => createContext({ requestId: "req_1", log })).not.toThrow();
 });
+
+test("who acts cannot be swapped after the context is made", () => {
+  // The first level being frozen is not enough: a listener, or anybody who kept the
+  // object, would change who is acting halfway through the request.
+  const log = memoryLogger();
+  const actor: Actor = { type: "person", id: "ana" };
+  const realActor: Actor = { type: "system", id: "sup_1" };
+  const context = createContext({ requestId: "req_1", origin: "web", log, actor, realActor });
+
+  expect(() => {
+    (context.actor as Actor).id = "other";
+  }).toThrow(TypeError);
+  expect(() => {
+    (context.realActor as Actor).type = "job";
+  }).toThrow(TypeError);
+  expect(context.actor).toEqual({ type: "person", id: "ana" });
+});
+
+test("the actor that was given is copied, and is left as it was", () => {
+  // Freezing what we were given would freeze the caller's object, which is not ours to
+  // freeze; and a later change to it may not reach the context either.
+  const log = memoryLogger();
+  const actor: Actor = { type: "person", id: "ana" };
+  const context = createContext({ requestId: "req_1", origin: "web", log, actor });
+
+  expect(Object.isFrozen(actor)).toBe(false);
+  actor.id = "other";
+  expect(context.actor).toEqual({ type: "person", id: "ana" });
+});
