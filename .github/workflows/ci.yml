@@ -35,7 +35,12 @@ jobs:
           # it loads and that arrived in 22.15.
           node-version: 22
           cache: npm
-      - run: npm ci
+      # Node.js 22 brings npm 10, which does not know `allowScripts` and passes the
+      # field over in silence, so every install script of the tree would run here
+      # unguarded. This job builds and runs the Node.js tests, and neither needs one:
+      # `--ignore-scripts` is the same guarantee the other jobs get from the field,
+      # and a stronger one.
+      - run: npm ci --ignore-scripts
       - run: npm run build
       - run: npx vitest run --project node
 
