@@ -17,6 +17,20 @@ function entryOf(error: unknown): Entry {
     : { code: "internal_error", message: "Internal error" };
 }
 
+/**
+ * A copy of one effect, frozen. A copy, because the effect belongs to who called and is
+ * not ours to freeze; frozen, because a result whose effects can be rewritten afterwards
+ * says one thing to the code that reads it and another to the code that wrote it.
+ */
+function heldEffect(effect: Effect): Effect {
+  return Object.freeze({ target: effect.target, change: effect.change });
+}
+
+/** The same, for a warning or an error. */
+function heldEntry(entry: Entry): Entry {
+  return Object.freeze({ code: entry.code, message: entry.message });
+}
+
 function build<T>(
   outcome: Outcome,
   data: T | null,
@@ -26,9 +40,9 @@ function build<T>(
   return Object.freeze({
     outcome,
     data,
-    effects: Object.freeze([...effects]),
+    effects: Object.freeze(effects.map(heldEffect)),
     warnings: NONE,
-    errors: Object.freeze([...errors]),
+    errors: Object.freeze(errors.map(heldEntry)),
   });
 }
 
@@ -78,9 +92,10 @@ export async function withCleanup<T>(
     return Object.freeze({
       ...result,
       outcome: result.outcome === "done" ? "partly_done" : result.outcome,
-      effects: Object.freeze([...result.effects]),
-      warnings: Object.freeze([...result.warnings]),
-      errors: Object.freeze([...result.errors, entryOf(error)]),
+      // Already held by `build`, and held again for a result a project made by hand.
+      effects: Object.freeze(result.effects.map(heldEffect)),
+      warnings: Object.freeze(result.warnings.map(heldEntry)),
+      errors: Object.freeze([...result.errors, entryOf(error)].map(heldEntry)),
     });
   }
 }
