@@ -390,7 +390,11 @@ test("a line above 32 KB keeps only what says what it was", () => {
     requestId: "req_1",
     truncated: true,
   });
-});
+  // 165 KB of text through the patterns that hide what is sensitive, twice over: a little
+  // over two seconds here and nearer six on a runner under load, against the five a test
+  // is given. It passed, and it was going to start failing now and then — which is worse
+  // than failing always, because a job that fails sometimes gets re-run instead of read.
+}, 60_000);
 
 test("log never throws, and says when it could not write the line", () => {
   const { logger, line } = writingLogger();
