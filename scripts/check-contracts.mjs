@@ -56,7 +56,7 @@ const COMPILER = {
  * This is the whole reason the comparison finds anything about parameters. Taking it out
  * is meant to break `test/fixtures/contracts`, not to pass quietly.
  */
-export function methodsAsProperties(text, fileName) {
+export function methodsAsProperties(text, fileName, { keepTheBrand = true } = {}) {
   const source = ts.createSourceFile(
     fileName,
     text,
@@ -66,8 +66,42 @@ export function methodsAsProperties(text, fileName) {
   );
   const anyType = () => ts.factory.createKeywordTypeNode(ts.SyntaxKind.AnyKeyword);
 
+  /**
+   * A member that exists only to make a type impossible to write by hand: `#private` of a
+   * declared class, and a key that is a `unique symbol`. Each build declares its own, so
+   * two copies never match on it and the rest of the shape is never looked at. Taken off
+   * both sides, everything else is compared; that the brand is still there at all is what
+   * `packages/*api*.md` shows in its diff.
+   */
+  const isTheBrand = (member) => {
+    if (ts.isPropertyDeclaration(member) && ts.isPrivateIdentifier(member.name)) return true;
+    const name = member.name;
+    return name !== undefined && ts.isComputedPropertyName(name);
+  };
+
   const transformer = (context) => {
     const visit = (node) => {
+      if (!keepTheBrand && (ts.isInterfaceDeclaration(node) || ts.isClassDeclaration(node))) {
+        const kept = node.members.filter((member) => !isTheBrand(member));
+        const without = ts.isInterfaceDeclaration(node)
+          ? ts.factory.updateInterfaceDeclaration(
+              node,
+              node.modifiers,
+              node.name,
+              node.typeParameters,
+              node.heritageClauses,
+              kept,
+            )
+          : ts.factory.updateClassDeclaration(
+              node,
+              node.modifiers,
+              node.name,
+              node.typeParameters,
+              node.heritageClauses,
+              kept,
+            );
+        return ts.visitEachChild(without, visit, context);
+      }
       const seen = ts.visitEachChild(node, visit, context);
       if (ts.isMethodSignature(seen)) {
         return ts.factory.createPropertySignature(
@@ -119,15 +153,60 @@ function pointAtTheCopy(text, from, names) {
 }
 
 /** Copies the `.d.ts` of one side, with both rewritings applied. */
-function layOut(fromFolder, toFolder, siblings, { asMethods = false } = {}) {
+function layOut(fromFolder, toFolder, siblings, { asMethods = false, keepTheBrand = true } = {}) {
   mkdirSync(toFolder, { recursive: true });
   for (const name of readdirSync(fromFolder)) {
     const from = join(fromFolder, name);
     if (!name.endsWith(".d.ts")) continue;
     const text = readFileSync(from, "utf8");
     const pointed = pointAtTheCopy(text, toFolder, siblings);
-    writeFileSync(join(toFolder, name), asMethods ? pointed : methodsAsProperties(pointed, name));
+    writeFileSync(
+      join(toFolder, name),
+      asMethods ? pointed : methodsAsProperties(pointed, name, { keepTheBrand }),
+    );
   }
+}
+
+/**
+ * The brand members of each type of a side: the ones that exist only to make it
+ * impossible to write by hand — `#private` of a declared class, a key that is a
+ * `unique symbol`.
+ *
+ * They are what makes two builds of the same type refuse each other, so they are taken
+ * off before the shape is compared. Whether a type **has** one is a contract of its own —
+ * gaining a brand takes away everybody's ability to write one — so the brands of the two
+ * sides are compared here instead, by name and count.
+ */
+export function brandsOf(folder) {
+  const found = new Map();
+  for (const name of readdirSync(folder).filter((one) => one.endsWith(".d.ts"))) {
+    const file = join(folder, name);
+    const source = ts.createSourceFile(
+      file,
+      readFileSync(file, "utf8"),
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const visit = (node) => {
+      if (
+        (ts.isInterfaceDeclaration(node) || ts.isClassDeclaration(node)) &&
+        node.name !== undefined
+      ) {
+        const brands = node.members
+          .filter(
+            (member) =>
+              (ts.isPropertyDeclaration(member) && ts.isPrivateIdentifier(member.name)) ||
+              (member.name !== undefined && ts.isComputedPropertyName(member.name)),
+          )
+          .map((member) => member.name?.getText(source) ?? "#private")
+          .sort();
+        if (brands.length > 0) found.set(node.name.text, brands);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return found;
 }
 
 /**
@@ -214,27 +293,36 @@ export function nominalNames(folder) {
   return nominal;
 }
 
-/** What an exported name is, which says which directions are asked of it. */
+/**
+ * What an exported name is, and how it can be held: `{ kind, args }`.
+ *
+ * `kind` says which directions are asked of it — a type is asked both, a value only the
+ * one. `args` is what has to be written after its name to hold one: nothing at all, or a
+ * probe type for each parameter of its own.
+ *
+ * A generic **function or class** needs none of that: `typeof f` keeps its parameters, and
+ * TypeScript compares two generic signatures without losing what is inside them. A generic
+ * **type** cannot be held without arguments, so it is given them: its own defaults when it
+ * has them for all, and a probe type for each otherwise. A parameter with a constraint and
+ * no default is the one shape left out — the constraint names something this file cannot,
+ * and inventing a value for it would compare a type nobody has.
+ */
 function kindOf(declarations) {
   const first = declarations?.[0];
-  if (first === undefined) return "unknown";
-  if (ts.isInterfaceDeclaration(first)) {
-    return first.typeParameters?.length ? "generic" : "type";
+  if (first === undefined) return { kind: "unknown" };
+  if (ts.isClassDeclaration(first) || ts.isFunctionDeclaration(first)) return { kind: "value" };
+  if (ts.isVariableDeclaration(first)) return { kind: "value" };
+  if (ts.isModuleDeclaration(first) || ts.isEnumDeclaration(first)) return { kind: "unknown" };
+  if (!ts.isInterfaceDeclaration(first) && !ts.isTypeAliasDeclaration(first)) {
+    return { kind: "unknown" };
   }
-  if (ts.isTypeAliasDeclaration(first)) {
-    return first.typeParameters?.length ? "generic" : "type";
+  const parameters = first.typeParameters ?? [];
+  if (parameters.length === 0) return { kind: "type", args: "" };
+  if (parameters.every((one) => one.default !== undefined)) return { kind: "type", args: "" };
+  if (parameters.some((one) => one.constraint !== undefined)) {
+    return { kind: "constrained" };
   }
-  // A generic function is as far out of reach as a generic type, and for a reason worth
-  // writing down: TypeScript relates two generic signatures by unifying their parameters,
-  // so a difference inside one of them can vanish. Measured on `createApplication`: the
-  // same narrowing of a parameter is found on a plain function and missed on a generic
-  // one. It is listed by name rather than counted as checked.
-  if (ts.isClassDeclaration(first) || ts.isFunctionDeclaration(first)) {
-    return first.typeParameters?.length ? "generic" : "value";
-  }
-  if (ts.isVariableDeclaration(first)) return "value";
-  if (ts.isModuleDeclaration(first) || ts.isEnumDeclaration(first)) return "unknown";
-  return "unknown";
+  return { kind: "type", args: `<${parameters.map((_, at) => `Probe${at + 1}`).join(", ")}>` };
 }
 
 /** The exported names of one entry, with what each of them is. */
@@ -245,8 +333,22 @@ function exportsOf(entry) {
   if (source === undefined) return undefined;
   const symbol = checker.getSymbolAtLocation(source);
   if (symbol === undefined) return new Map();
+  // An ambient `declare const` of a `.d.ts` is listed among the exports of the module
+  // although nobody can import it: the one in `route.d.ts` that holds the brand is of
+  // that kind. Comparing those would read a name going away as a break of a contract
+  // that nobody could ever reach.
+  const reachable = (one) =>
+    (one.flags & ts.SymbolFlags.Alias) !== 0 ||
+    (one.declarations ?? []).some(
+      (where) =>
+        (ts.getCombinedModifierFlags(where) & ts.ModifierFlags.Export) !== 0 ||
+        ts.isExportSpecifier(where) ||
+        ts.isExportAssignment(where),
+    );
+
   const found = new Map();
   for (const one of checker.getExportsOfModule(symbol)) {
+    if (!reachable(one)) continue;
     const aliased = one.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(one) : one;
     found.set(one.name, kindOf(aliased.declarations ?? one.declarations));
   }
@@ -272,6 +374,12 @@ function assignmentsOf(shared, grows, entry) {
     `import type * as Old from "./old/${name}";`,
     `import type * as New from "./new/${name}";`,
     "",
+    "// What a generic type is held at. Each one is its own shape, so that a parameter",
+    "// used in one place and not the other shows up as the difference it is.",
+    "interface Probe1 { readonly probe: 1 }",
+    "interface Probe2 { readonly probe: 2 }",
+    "interface Probe3 { readonly probe: 3 }",
+    "",
   ];
   const asked = new Map();
   let at = 0;
@@ -280,20 +388,20 @@ function assignmentsOf(shared, grows, entry) {
     if (about !== undefined) asked.set(lines.length, about);
   };
 
-  for (const [name, kind] of shared) {
+  for (const [name, kind, args] of shared) {
     at += 1;
     if (kind === "type") {
-      say(`declare const n${at}: New.${name};`);
-      say(`declare const o${at}: Old.${name};`);
+      say(`declare const n${at}: New.${name}${args};`);
+      say(`declare const o${at}: Old.${name}${args};`);
       // A list that `contracts/values.json` says may grow is not asked the first
       // question: a value a MINOR adds is exactly what would fail it. The second is
       // still asked, so taking a value away is still found.
       if (!grows.has(name)) {
         // Who reads a value of this type: the new one has to serve where the old did.
-        say(`export const a${at}: Old.${name} = n${at};`, { name, who: "who uses it" });
+        say(`export const a${at}: Old.${name}${args} = n${at};`, { name, who: "who uses it" });
       }
       // Who writes one: what they already write has to be accepted still.
-      say(`export const b${at}: New.${name} = o${at};`, { name, who: "who implements it" });
+      say(`export const b${at}: New.${name}${args} = o${at};`, { name, who: "who implements it" });
       continue;
     }
     say(`declare const n${at}: typeof New.${name};`);
@@ -326,6 +434,12 @@ export function compareEntry({
   // A package of ours named inside the types means the copy of the same side.
   layOut(oldFolder, oldOut, { "@middag-io/framework": join(oldOut, "index") }, { asMethods });
   layOut(newFolder, newOut, { "@middag-io/framework": join(newOut, "index") }, { asMethods });
+  // The same two sides again, with the brands off, where the nominal types are compared.
+  const oldPlain = join(folder, "old-plain");
+  const newPlain = join(folder, "new-plain");
+  const plainly_ = { asMethods, keepTheBrand: false };
+  layOut(oldFolder, oldPlain, { "@middag-io/framework": join(oldPlain, "index") }, plainly_);
+  layOut(newFolder, newPlain, { "@middag-io/framework": join(newPlain, "index") }, plainly_);
 
   const oldNames = exportsOf(join(oldOut, entry));
   const newNames = exportsOf(join(newOut, entry));
@@ -340,51 +454,84 @@ export function compareEntry({
   const removed = [...oldNames.keys()].filter((name) => !newNames.has(name));
   const nominal = new Set([...nominalNames(oldOut), ...nominalNames(newOut)]);
   const shared = [];
+  const branded = [];
   const unreadable = [];
-  for (const [name, kind] of oldNames) {
+  for (const [name, was] of oldNames) {
     if (!newNames.has(name)) continue;
     const now = newNames.get(name);
     if (nominal.has(name)) {
+      branded.push([name, now.kind, now.args ?? ""]);
+      continue;
+    }
+    if (was.kind === "constrained" || now.kind === "constrained") {
       unreadable.push({
         name,
-        why: "it is nominal — a private member or a unique symbol — so two builds never match",
+        why: "it takes a parameter with a constraint this script cannot name",
       });
       continue;
     }
-    if (kind === "generic" || now === "generic") {
-      unreadable.push({
-        name,
-        why: "it takes parameters of its own, and two of those are compared by unifying them",
-      });
-      continue;
-    }
-    if (kind === "unknown" || now === "unknown") {
+    if (was.kind === "unknown" || now.kind === "unknown") {
       unreadable.push({ name, why: "this script does not know how to hold one" });
       continue;
     }
-    if (kind !== now) {
-      unreadable.push({ name, why: `it was a ${kind} and is now a ${now}` });
+    if (was.kind !== now.kind) {
+      unreadable.push({ name, why: `it was a ${was.kind} and is now a ${now.kind}` });
       continue;
     }
-    shared.push([name, now]);
+    if (was.args !== now.args) {
+      unreadable.push({ name, why: "it takes a different number of parameters than it did" });
+      continue;
+    }
+    shared.push([name, now.kind, now.args ?? ""]);
   }
 
-  const { text, asked } = assignmentsOf(shared, grows, entry);
-  const check = join(folder, "check.ts");
-  writeFileSync(check, text);
-
-  const program = ts.createProgram([check], COMPILER);
-  const source = program.getSourceFile(check);
   const findings = [];
-  for (const diagnostic of program.getSemanticDiagnostics(source)) {
-    if (diagnostic.start === undefined || source === undefined) continue;
-    const line = source.getLineAndCharacterOfPosition(diagnostic.start).line + 1;
-    const about = asked.get(line);
-    const said = plainly(ts.flattenDiagnosticMessageText(diagnostic.messageText, " "), folder);
-    findings.push(about === undefined ? { name: "?", who: "somewhere", said } : { ...about, said });
+  const run = (names, where, file) => {
+    const { text, asked } = assignmentsOf(names, grows, entry);
+    const check = join(folder, file);
+    writeFileSync(
+      check,
+      text.split('"./old/').join(`"./${where.old}/`).split('"./new/').join(`"./${where.new}/`),
+    );
+    const program = ts.createProgram([check], COMPILER);
+    const source = program.getSourceFile(check);
+    for (const diagnostic of program.getSemanticDiagnostics(source)) {
+      if (diagnostic.start === undefined || source === undefined) continue;
+      const line = source.getLineAndCharacterOfPosition(diagnostic.start).line + 1;
+      const about = asked.get(line);
+      const said = plainly(ts.flattenDiagnosticMessageText(diagnostic.messageText, " "), folder);
+      findings.push(
+        about === undefined ? { name: "?", who: "somewhere", said } : { ...about, said },
+      );
+    }
+  };
+  run(shared, { old: "old", new: "new" }, "check.ts");
+  if (branded.length > 0) run(branded, { old: "old-plain", new: "new-plain" }, "check-plain.ts");
+
+  // Whether a type is impossible to write by hand is itself a contract.
+  const oldBrands = brandsOf(oldOut);
+  const newBrands = brandsOf(newOut);
+  for (const [name] of branded) {
+    const was = (oldBrands.get(name) ?? []).join(", ");
+    const now = (newBrands.get(name) ?? []).join(", ");
+    if (was === now) continue;
+    findings.push({
+      name,
+      who: was === "" ? "who implements it" : "who uses it",
+      said:
+        was === ""
+          ? `it gained ${now}, which only this package can write, so nobody else can make one any more`
+          : `it no longer carries ${was}, which was what made one impossible to write by hand`,
+    });
   }
 
-  return { findings, removed, unreadable, compared: shared.map(([name]) => name) };
+  return {
+    findings,
+    removed,
+    unreadable,
+    compared: [...shared, ...branded].map(([name]) => name),
+    branded: branded.map(([name]) => name),
+  };
 }
 
 /** The lists that `contracts/values.json` says may grow, by the type they are declared in. */

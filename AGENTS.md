@@ -53,10 +53,14 @@ into a property with a function type first, and that step is the whole reason it
 anything about parameters: TypeScript compares the parameters of a method leniently on
 purpose, so a method that starts accepting less still looks compatible.
 
-It **lists by name every type it could not compare** — a generic one, and one that is
-nominal by design, such as a class with a private member or an interface keyed by a unique
-symbol, which two builds can never match. That list is information, not a failure; what it
-is not is a silence.
+A generic type is held at a probe type of the check's own; a generic function keeps its
+parameters through `typeof`; a type that is nominal — a class with a private member, an
+interface keyed by a unique symbol — has the brand taken off both sides so the rest of its
+shape can be compared, and the brands are compared apart, because gaining one takes away
+everybody's ability to write one by hand. What is left out is a parameter with a constraint
+and no default: the constraint names a type the check file cannot name. It **lists by name
+every type it could not compare**, and each run says how many were compared and how many
+were not. That list is information, not a failure; what it is not is a silence.
 
 `contracts/values.json` holds what is not a type and is just as much a contract: the error
 codes, the lists a `switch` is written against, the fields of the envelope and the names the
