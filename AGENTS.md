@@ -9,9 +9,8 @@ What this repository is, the commands, and the one table that the build holds.
 `@middag-io/framework` and `@middag-io/framework-hono`, and they share one version.
 `examples/service` is a workspace and is never published.
 
-The design that was accepted is in `docs-middag-eng`, at
-`docs/explanation/framework/typescript.md`. `0.1.0` is built issue by issue under
-middag-io/middag-js-framework#1.
+The accepted design is in the issues, and in `docs/`. `0.1.0` is built issue by issue
+under middag-io/middag-js-framework#1.
 
 ## Decisions that hold for every change
 
