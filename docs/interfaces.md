@@ -1236,6 +1236,10 @@ export declare function createHttpApp<Bindings extends object, Config, App exten
   // may need the database.
   build(config: Config, bindings: Bindings): Promise<App>;
   report?(error: unknown, context: Context): void;
+  // Somebody who was identified received a 403 from the access of
+  // a route. The path is the declared one, with no value. A
+  // failure here goes to the log, and the answer does not change
+  refused?(context: Context, route: { method: Method; path: string }): void | Promise<void>;
   log: Logger;
   ids?: Ids;
   // Read only when named
@@ -1307,7 +1311,7 @@ export interface Metrics {
 }
 export interface Alerts {
   send(alert: {
-    severity: "p1" | "p2" | "p3" | "p4";
+    severity: "p1" | "p2" | "p3" | "p4" | "p5";
     code: string;
     summary: string;
   }): Promise<void>;
