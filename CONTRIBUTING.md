@@ -25,7 +25,7 @@ with `0` is not ready.
 | `npm run format` / `format:check` | Prettier                                                         |
 | `npm test`                        | Builds, then Vitest in the projects `node` and `workers`         |
 | `npm run test:coverage`           | The same, with Istanbul and a floor of 90% over `packages/*/src` |
-| `npm run check:packages`          | `publint` and `attw` inside the folder of each package           |
+| `npm run check:packages`          | `publint`, `attw`, and the packed files in an empty folder       |
 
 ## The shape of the repository
 
@@ -48,6 +48,10 @@ test/                      what belongs to no package
 - **The public surface is what `exports` lists**, and each entry is one file at the root of
   `src/`.
 - **The two packages share one version.**
+- **A runtime dependency is proved by the packed files.** `check:packages` installs what
+  `npm pack` writes into an empty folder and compiles a consumer against it, then
+  compiles it again with `@standard-schema/spec` taken away, where it has to fail. A
+  check that would pass either way proves nothing.
 - **What is wrong fails closed.** A missing setting, an undeclared route and an unknown
   module are refused.
 - **A test runs in both runtimes.** A test that only makes sense in Node.js ends in
