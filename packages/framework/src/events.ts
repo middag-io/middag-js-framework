@@ -49,27 +49,41 @@ const inFlight = new WeakMap<Context, readonly string[]>();
 /**
  * Builds the events of an application from the listeners of its modules, in order.
  *
- * The list is read the first time something is emitted, and not here, so that an
- * application can hand these events to a module that it is still making. Nothing is
- * emitted while an application is being built.
+ * The list is still empty here: an application hands these events to a module while it is
+ * making it, and only then knows what that module listens to. `ready()` is called once the
+ * list is whole, and it is what reads it.
+ *
+ * Until then every emission is refused, loudly. It used to be read the first time
+ * something was emitted, which meant an emission from a module being built read an empty
+ * list, kept it, and left that application deaf to every event for the rest of its life,
+ * with nothing said anywhere.
  */
-export function eventsOf(listeners: readonly Listener[]): Events {
+export function eventsOf(listeners: readonly Listener[]): { events: Events; ready(): void } {
   let byEvent: Map<string, Listener[]> | null = null;
 
-  const listening = (name: string): readonly Listener[] => {
-    if (byEvent === null) {
-      byEvent = new Map<string, Listener[]>();
-      for (const listener of listeners) {
-        const already = byEvent.get(listener.event);
-        if (already === undefined) byEvent.set(listener.event, [listener]);
-        else already.push(listener);
-      }
+  const ready = (): void => {
+    byEvent = new Map<string, Listener[]>();
+    for (const listener of listeners) {
+      const already = byEvent.get(listener.event);
+      if (already === undefined) byEvent.set(listener.event, [listener]);
+      else already.push(listener);
     }
-    return byEvent.get(name) ?? [];
   };
 
-  return Object.freeze({
+  // Only ever called past the guard in `emit`, so the map is there by then.
+  const listening = (name: string): readonly Listener[] =>
+    (byEvent as Map<string, Listener[]>).get(name) ?? [];
+
+  const events = Object.freeze({
     emit: async <P>(event: EventType<P>, payload: P, context: Context): Promise<void> => {
+      if (byEvent === null) {
+        throw new AppError({
+          kind: "internal",
+          code: "event_while_building",
+          message: `An event was emitted while the application was being built: ${event.name}`,
+        });
+      }
+
       const chain = inFlight.get(context) ?? [];
       if (chain.includes(event.name)) {
         throw new AppError({
@@ -90,4 +104,6 @@ export function eventsOf(listeners: readonly Listener[]): Events {
       }
     },
   });
+
+  return { events, ready };
 }

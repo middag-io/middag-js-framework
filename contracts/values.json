@@ -1,0 +1,64 @@
+{
+  "//": "The values of the public contract: what a caller matches on, and what a switch is written against. test/contracts-values.node.test.ts keeps this file and the code the same. Taking a value away, or renaming one, is a break.",
+  "lists": {
+    "ErrorKind": {
+      "grows": true,
+      "values": [
+        "invalid",
+        "unauthenticated",
+        "forbidden",
+        "not_found",
+        "conflict",
+        "rate_limited",
+        "unsupported",
+        "not_configured",
+        "dependency_failed",
+        "outcome_unknown",
+        "partly_done",
+        "unavailable",
+        "internal"
+      ]
+    },
+    "Outcome": {
+      "grows": true,
+      "values": ["done", "partly_done", "refused", "failed", "cancelled", "accepted", "unknown"]
+    },
+    "Effect.change": {
+      "grows": true,
+      "values": ["created", "replaced", "unchanged", "skipped", "collided", "removed", "failed"]
+    },
+    "Origin": {
+      "grows": true,
+      "values": ["web", "api", "cli", "job", "schedule", "system"]
+    }
+  },
+  "codes": [
+    "body_too_large",
+    "config_invalid",
+    "content_type_invalid",
+    "correlation_id_invalid",
+    "event_circular",
+    "event_while_building",
+    "forbidden",
+    "health_check_repeated",
+    "internal_error",
+    "json_invalid",
+    "module_circular",
+    "module_missing",
+    "module_name_invalid",
+    "module_repeated",
+    "not_found",
+    "real_actor_alone",
+    "route_invalid",
+    "route_repeated",
+    "route_reserved",
+    "start_failed",
+    "unauthorized",
+    "validation_error"
+  ],
+  "envelope": {
+    "answer": ["success", "data", "error"],
+    "error": ["code", "message", "requestId", "fields"]
+  },
+  "logFields": ["level", "event", "time", "eventInvalid", "truncated", "logFailed"]
+}
