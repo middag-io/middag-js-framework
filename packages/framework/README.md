@@ -175,13 +175,23 @@ otherwise where the list put it — and refuses a list that does not fit before 
 a name that is not `snake_case` (`module_name_invalid`), a repeated name (`module_repeated`),
 a requirement nobody has (`module_missing`), a circle (`module_circular`, with the way round)
 and two health checks of the same name (`health_check_repeated`). Each is an `AppError` with
-`kind: "not_configured"`. The application and its lists are frozen.
+`kind: "not_configured"`. The application is frozen, and so are its lists and the lists
+inside each module; the lists you pass in are copied and left as they were.
 
 **The listeners run one after the other**, in the order of the modules, and before `emit`
 returns: an event is not a queue. The first that fails stops the others and its error comes
 out of `emit`. A listener that emits what it is handling, directly or through another event,
 throws `event_circular`. **The chain is kept on the context**, so two requests at the same
 time never see each other's.
+
+**One `emit` at a time, in one context.** Because the chain follows the context, two emits
+of the same event started together on the same context read as a circle, and the second is
+refused. Inside one request, `await` an `emit` before the next; two requests, each with its
+own context, run side by side as they should.
+
+**A context cannot be changed once it is made**, and that goes for who is acting: `actor`
+and `realActor` are copied and frozen, so nothing swaps them halfway through a request. The
+objects you pass in are left as they were.
 
 **A context** is made once and frozen. `correlationId` follows the same fact through other
 systems and is the `requestId` when nobody gives one; it is for tracing, and no rule reads

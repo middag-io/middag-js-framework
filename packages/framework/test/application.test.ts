@@ -155,3 +155,39 @@ test("a module with listeners and no routes is a module all the same", () => {
   expect(application.routes).toEqual([]);
   expect(namesOf(application.modules)).toEqual(["support"]);
 });
+
+test("the lists inside a module cannot be changed either", () => {
+  // The module object being frozen is not enough: what it holds is what gets read.
+  const application = createApplication<string>({
+    modules: [
+      { name: "invoices" },
+      {
+        name: "billing",
+        requires: ["invoices"],
+        routes: ["GET /invoices"],
+        listeners: [on(started, async () => undefined)],
+        health: [{ name: "database", run: async () => "passed" }],
+      },
+    ],
+  });
+  const billing = application.modules[1]!;
+
+  expect(() => (billing.requires as string[]).push("other")).toThrow(TypeError);
+  expect(() => (billing.routes as string[]).push("GET /other")).toThrow(TypeError);
+  expect(() => (billing.listeners as unknown[]).push(1)).toThrow(TypeError);
+  expect(() => (billing.health as unknown[]).pop()).toThrow(TypeError);
+});
+
+test("the lists that were given are copied, and are left as they were", () => {
+  const requires: string[] = [];
+  const routes = ["GET /invoices"];
+  const application = createApplication<string>({
+    modules: [{ name: "billing", requires, routes }],
+  });
+
+  expect(Object.isFrozen(requires)).toBe(false);
+  expect(Object.isFrozen(routes)).toBe(false);
+  routes.push("GET /later");
+  expect(application.modules[0]?.routes).toEqual(["GET /invoices"]);
+  expect(application.routes).toEqual(["GET /invoices"]);
+});
