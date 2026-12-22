@@ -2,30 +2,86 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const packages = readdirSync(join(root, "packages"), { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => join(root, "packages", entry.name));
 
+/**
+ * Every bare name that the published types of one package name, and whether that package
+ * declares it.
+ *
+ * This is what the packed compile below cannot see. It installs every package of the
+ * repository into one folder, so a name that one package forgot to declare is installed
+ * anyway by another that did, and the compile is green. The consumer who installs only
+ * the first one is the one who finds out — and the design says a project uses only the
+ * packages it needs, and that the first one works alone.
+ *
+ * Only the published types are read, because they are what reaches that consumer: what a
+ * `.d.ts` names has to be reachable from the manifest beside it.
+ */
+export function undeclaredTypeImports(where) {
+  const manifest = JSON.parse(readFileSync(join(where, "package.json"), "utf8"));
+  const declared = new Set([
+    ...Object.keys(manifest.dependencies ?? {}),
+    ...Object.keys(manifest.peerDependencies ?? {}),
+    manifest.name,
+  ]);
+
+  const findings = [];
+  for (const file of declarationsIn(join(where, "dist"))) {
+    const text = readFileSync(file, "utf8");
+    for (const named of namesIn(text)) {
+      if (declared.has(named) || declared.has(packageOf(named))) continue;
+      findings.push({ file: relative(where, file), specifier: named });
+    }
+  }
+  return findings;
+}
+
+/** Every `.d.ts` under a folder, and nothing else. A folder that is not there has none. */
+function declarationsIn(folder) {
+  let entries;
+  try {
+    entries = readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const entry of entries) {
+    const here = join(folder, entry.name);
+    if (entry.isDirectory()) found.push(...declarationsIn(here));
+    else if (entry.name.endsWith(".d.ts")) found.push(here);
+  }
+  return found.sort();
+}
+
+/**
+ * The bare names a declaration file imports. A name that starts with `.` or with `/` is
+ * of the package itself, and `node:` is of the runtime.
+ */
+function namesIn(text) {
+  const names = new Set();
+  for (const [, named] of text.matchAll(/(?:from|import)\s*["']([^"']+)["']/g)) {
+    if (named.startsWith(".") || named.startsWith("/") || named.startsWith("node:")) continue;
+    names.add(named);
+  }
+  return [...names].sort();
+}
+
+/** `@scope/name/deep` and `name/deep` both come from the package `@scope/name`, `name`. */
+function packageOf(named) {
+  const parts = named.split("/");
+  return named.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
+}
+
 const steps = [
   ["publint", []],
   ["attw", ["--pack", ".", "--profile", "esm-only"]],
 ];
-
-let failed = false;
-for (const folder of packages) {
-  for (const [command, args] of steps) {
-    process.stdout.write(`\n== ${command} in ${folder} ==\n`);
-    const run = spawnSync(join(root, "node_modules", ".bin", command), args, {
-      cwd: folder,
-      stdio: "inherit",
-    });
-    if (run.status !== 0) failed = true;
-  }
-}
 
 /**
  * The packed files are installed in an empty folder and one import of each is compiled.
@@ -133,8 +189,41 @@ function checkPacked() {
   return true;
 }
 
-process.stdout.write("\n== the packed files, in an empty folder ==\n");
-if (!checkPacked()) failed = true;
+const calledDirectly =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
-if (failed) process.exit(1);
-process.stdout.write("\npackages ready to publish\n");
+if (calledDirectly) {
+  let failed = false;
+
+  for (const folder of packages) {
+    for (const [command, args] of steps) {
+      process.stdout.write(`\n== ${command} in ${folder} ==\n`);
+      const run = spawnSync(join(root, "node_modules", ".bin", command), args, {
+        cwd: folder,
+        stdio: "inherit",
+      });
+      if (run.status !== 0) failed = true;
+    }
+  }
+
+  // Each package on its own, before they are all put in one folder together.
+  process.stdout.write("\n== what the published types of each package name ==\n");
+  for (const folder of packages) {
+    const undeclared = undeclaredTypeImports(folder);
+    for (const finding of undeclared) {
+      process.stderr.write(
+        `${relative(root, folder)}: ${finding.file} names ${finding.specifier}, which this ` +
+          "package does not declare. Whoever installs only this one has types that do not " +
+          "compile; another package of the repository declaring it does not help them.\n",
+      );
+    }
+    if (undeclared.length > 0) failed = true;
+    else process.stdout.write(`${relative(root, folder)}: every name it uses, it declares\n`);
+  }
+
+  process.stdout.write("\n== the packed files, in an empty folder ==\n");
+  if (!checkPacked()) failed = true;
+
+  if (failed) process.exit(1);
+  process.stdout.write("\npackages ready to publish\n");
+}
