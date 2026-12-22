@@ -26,11 +26,49 @@ under middag-io/middag-js-framework#1.
 
 ```bash
 npm ci
-npm run check      # build, typecheck, lint, format:check, test:coverage, check:packages
+npm run check      # build, typecheck, lint, format:check, test:coverage,
+                   # check:packages, check:api, check:contracts
 npm test           # tsc -b && vitest run, in the projects node and workers
+npm run api:update # writes packages/*/api*.md after a change of the public types
 ```
 
 `npm run check` is what the CI runs, and in that order.
+
+## A break of the public types
+
+Two guards, and they answer different questions.
+
+`packages/*/api*.md` is the report of the public API of each entry of `exports`, written by
+api-extractor — one file per entry, `api.md` for `.` and `api-testing.md` for `./testing`.
+It answers **what changed at all**, as a diff a person reads in the pull request.
+`npm run check:api` fails when the file and the code have drifted; `npm run api:update`
+writes it.
+
+`scripts/check-contracts.mjs` answers **whether the change breaks somebody**. It reads the
+types already published, by `npm pack`, or `test/fixtures/contracts/base` while there is no
+version out, and compiles two assignments for each type: the new one where the old one went,
+for who uses it, and the old one where the new one is asked, for who implements it. A
+function or a class is only called, so only the first is asked of it. It turns every method
+into a property with a function type first, and that step is the whole reason it finds
+anything about parameters: TypeScript compares the parameters of a method leniently on
+purpose, so a method that starts accepting less still looks compatible.
+
+A generic type is held at a probe type of the check's own; a generic function keeps its
+parameters through `typeof`; a type that is nominal — a class with a private member, an
+interface keyed by a unique symbol — has the brand taken off both sides so the rest of its
+shape can be compared, and the brands are compared apart, because gaining one takes away
+everybody's ability to write one by hand. What is left out is a parameter with a constraint
+and no default: the constraint names a type the check file cannot name. It **lists by name
+every type it could not compare**, and each run says how many were compared and how many
+were not. That list is information, not a failure; what it is not is a silence.
+
+`contracts/values.json` holds what is not a type and is just as much a contract: the error
+codes, the lists a `switch` is written against, the fields of the envelope and the names the
+log adds to a line. `test/contracts-values.node.test.ts` keeps it and the code the same, in
+both directions, and fails when a code is written in a shape it cannot read.
+
+A break lands with the label `breaking` on the pull request **and** an entry in
+`UPGRADING.md`. The job `contracts` of the CI refuses it without both.
 
 ## The direction of the imports
 

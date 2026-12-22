@@ -60,6 +60,52 @@ jobs:
       - run: npm run build
       - run: npx vitest run packages/framework-hono
 
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: the gate below reads what this pull request changed.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check:api
+      - id: contracts
+        run: npm run check:contracts
+        continue-on-error: true
+      # A break is allowed, and never by accident: a maintainer puts the label, and the
+      # pull request says in `UPGRADING.md` what to write instead. Without both, this
+      # fails and the break does not land.
+      - name: A break passes only with the label and the entry
+        if: steps.contracts.outcome == 'failure'
+        env:
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'breaking') }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          ON_A_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+        run: |
+          if [ "$ON_A_PULL_REQUEST" != "true" ]; then
+            echo "The public contract is broken, on a branch with no pull request to carry the label."
+            exit 1
+          fi
+          if [ "$LABELLED" != "true" ]; then
+            echo "The public contract is broken and this pull request has no 'breaking' label."
+            echo "Read what check:contracts said above. If the break is meant, a maintainer adds"
+            echo "the label and the pull request adds its entry to UPGRADING.md."
+            exit 1
+          fi
+          if ! git diff --name-only "$BASE" "$HEAD" | grep -qx UPGRADING.md; then
+            echo "The label says the break is meant, and UPGRADING.md was not touched."
+            echo "An entry says what broke, why, and the code before and after."
+            exit 1
+          fi
+          echo "A break, with its label and its entry in UPGRADING.md: it passes."
+
   audit:
     runs-on: ubuntu-latest
     steps:
@@ -72,7 +118,7 @@ jobs:
 
   ci-gate:
     if: always()
-    needs: [check, node-22, hono-4, audit]
+    needs: [check, node-22, hono-4, contracts, audit]
     runs-on: ubuntu-latest
     steps:
       - name: The other jobs have to succeed
@@ -80,7 +126,8 @@ jobs:
           if [ "${{ needs.check.result }}" != "success" ] \
             || [ "${{ needs.node-22.result }}" != "success" ] \
             || [ "${{ needs.hono-4.result }}" != "success" ] \
+            || [ "${{ needs.contracts.result }}" != "success" ] \
             || [ "${{ needs.audit.result }}" != "success" ]; then
-            echo "check=${{ needs.check.result }} node-22=${{ needs.node-22.result }} hono-4=${{ needs.hono-4.result }} audit=${{ needs.audit.result }}"
+            echo "check=${{ needs.check.result }} node-22=${{ needs.node-22.result }} hono-4=${{ needs.hono-4.result }} contracts=${{ needs.contracts.result }} audit=${{ needs.audit.result }}"
             exit 1
           fi

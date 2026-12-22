@@ -163,9 +163,11 @@ function kept<Routes>(one: Module<Routes>): Module<Routes> {
 export function createApplication<Routes = never>(options: {
   modules: readonly (Module<Routes> | ((events: Events) => Module<Routes>))[];
 }): Application<Routes> {
-  // Filled once the modules are in order, and read the first time something is emitted.
+  // Filled once the modules are in order, and read by `ready()` below. Until then every
+  // emission is refused: a module that emits while it is being made would otherwise read
+  // an empty list and leave the application deaf.
   const listening: Listener[] = [];
-  const events = eventsOf(listening);
+  const { events, ready } = eventsOf(listening);
   const given = options.modules.map((one) => (typeof one === "function" ? one(events) : one));
   namesAreValid(given);
   namesAreUnique(given);
@@ -178,6 +180,7 @@ export function createApplication<Routes = never>(options: {
   // were handed back to the project.
   const checks = modules.flatMap((one) => (one.health ?? []).map(heldCheck));
   listening.push(...modules.flatMap((one) => [...(one.listeners ?? [])]));
+  ready();
 
   return Object.freeze({
     modules: Object.freeze(modules.map(kept)),

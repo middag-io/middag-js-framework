@@ -37,6 +37,22 @@ export interface Identity {
   origin: "web" | "api";
 }
 
+/**
+ * Where a failure happened, for whoever is told about it.
+ *
+ * The phase says it, and nothing has to be guessed from what is missing: a service that
+ * never read its settings, one whose `build()` threw, and a route that failed are three
+ * different pages of a runbook. A MINOR of the package may add a phase, so a `switch` over
+ * one needs a default case.
+ *
+ * There is a context only once the request has one. `config` and `start` happen before any
+ * request, and a request that failed while finding out who was asking has none either.
+ */
+export interface Reported {
+  phase: "config" | "start" | "request";
+  context: Context | null;
+}
+
 /** How a project says who is asking. It may need the same database as the modules. */
 export type Authenticate = (request: Request, signal: AbortSignal) => Promise<Identity | null>;
 
@@ -51,7 +67,7 @@ type State = {
   requestId: string;
   correlationId: string;
   log: Logger;
-  report: ((error: unknown, context: Context) => void) | undefined;
+  report: ((error: unknown, reported: Reported) => void) | undefined;
   refused:
     | ((context: Context, route: { method: Method; path: string }) => void | Promise<void>)
     | undefined;
@@ -190,9 +206,23 @@ function tellOf(state: State, status: number, error: unknown, context: Context |
   if (status === 404) return;
   const log = context?.log ?? state.log;
   log.log(status >= 500 ? "error" : "warn", "request_failed", { status, error });
-  if (status < 500 || state.report === undefined || context === null) return;
+  if (status < 500) return;
+  reportTo(state.report, log, error, { phase: "request", context });
+}
+
+/**
+ * Hands the error to whoever reports them. It never changes the answer, and a reporter
+ * that throws is written down and nothing more.
+ */
+function reportTo(
+  report: ((error: unknown, reported: Reported) => void) | undefined,
+  log: Logger,
+  error: unknown,
+  reported: Reported,
+): void {
+  if (report === undefined) return;
   try {
-    state.report(error, context);
+    report(error, reported);
   } catch (failed) {
     log.log("error", "report_failed", { error: failed });
   }
@@ -201,7 +231,7 @@ function tellOf(state: State, status: number, error: unknown, context: Context |
 export function createHttpApp<Bindings extends object, Config, App extends Built>(options: {
   config(bindings: Bindings): Promise<LoadedConfig<Config>>;
   build(config: Config, bindings: Bindings): Promise<App>;
-  report?(error: unknown, context: Context): void;
+  report?(error: unknown, reported: Reported): void;
   log: Logger;
   ids?: Ids;
   /** Read only when it is named here; ignored by default. */
@@ -293,10 +323,7 @@ export function createHttpApp<Bindings extends object, Config, App extends Built
       }
 
       const answer = await one.run(await inputOf(one, c, state), context, c);
-      if (answer instanceof Response) {
-        answer.headers.set("X-Request-Id", state.requestId);
-        return answer;
-      }
+      if (answer instanceof Response) return withRequestId(answer, state.requestId);
       const replied = repliedOf(answer);
       return c.json(answered(replied === null ? answer : replied.data), replied?.status ?? 200);
     } catch (error) {
@@ -398,6 +425,30 @@ export function createHttpApp<Bindings extends object, Config, App extends Built
     }
   }
 
+  /**
+   * The answer, carrying the id of the request.
+   *
+   * A `Response` that came from somewhere else has a header list that cannot be written:
+   * everything a `fetch` answered, and everything `Response.redirect` makes. Writing the
+   * id into one of those throws, and a route that hands back what another system said —
+   * a proxy, a file of a store, a redirect to a sign-in — used to answer 500 for it. So
+   * the answer is copied when it has to be, with its body passed along as it is.
+   */
+  function withRequestId(answer: Response, requestId: string): Response {
+    try {
+      answer.headers.set("X-Request-Id", requestId);
+      return answer;
+    } catch {
+      const headers = new Headers(answer.headers);
+      headers.set("X-Request-Id", requestId);
+      return new Response(answer.body, {
+        status: answer.status,
+        statusText: answer.statusText,
+        headers,
+      });
+    }
+  }
+
   function headOf(answer: Response): Response {
     return new Response(null, {
       status: answer.status,
@@ -438,6 +489,7 @@ export function createHttpApp<Bindings extends object, Config, App extends Built
       void config;
     } catch (error) {
       log.log("error", "request_failed", { status: 503, error });
+      reportTo(options.report, log, error, { phase: "config", context: null });
       return jsonAnswer(
         refusedWith({
           code: isAppError(error) ? error.code : "config_invalid",
@@ -458,6 +510,7 @@ export function createHttpApp<Bindings extends object, Config, App extends Built
       ready = await readyOf(bindings);
     } catch (error) {
       log.log("error", "request_failed", { status: 503, error });
+      reportTo(options.report, log, error, { phase: "start", context: null });
       return jsonAnswer(
         refusedWith({ code: "start_failed", message: "Service not started", requestId }),
         503,
@@ -483,8 +536,9 @@ export function createHttpApp<Bindings extends object, Config, App extends Built
         : request;
     states.set(asked, state);
 
-    const answer = await ready.hono.fetch(asked, bindings, execution as undefined);
-    answer.headers.set("X-Request-Id", requestId);
+    const fromHono = await ready.hono.fetch(asked, bindings, execution as undefined);
+    // Also where a Response of another system is copied, so what follows can write to it.
+    const answer = withRequestId(fromHono, requestId);
     if (
       !answer.headers.has("Cache-Control") &&
       answer.headers.get("content-type")?.includes("json")
