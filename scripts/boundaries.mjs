@@ -1,5 +1,7 @@
 // Checks the direction of the imports: a package or an example may only name the
-// dependencies of its own row, and a relative import may not leave its own tree.
+// dependencies of its own row, and a relative import may not leave its own tree. A
+// workspace with no row is refused, so that a package added later cannot be left
+// unguarded by forgetting the table.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -40,6 +42,9 @@ export const AREAS = [
 
 const SOURCE = /\.(ts|tsx|mts|cts)$/;
 
+/** Where a workspace lives. Every folder found here needs its row in the table. */
+const WORKSPACES = ["packages", "examples"];
+
 function filesOf(folder) {
   let entries;
   try {
@@ -62,8 +67,42 @@ export function packageOf(specifier) {
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
 }
 
+function foldersOf(root, where) {
+  let entries;
+  try {
+    entries = readdirSync(resolve(root, where), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => `${where}/${entry.name}`);
+}
+
+/**
+ * A workspace that no row covers would be read by nobody, and the build would say that
+ * its imports are fine because it never looked at them. That silence is the failure this
+ * guards against, so it is a finding of its own.
+ */
+export function workspacesWithNoRow(root) {
+  const covered = new Set(AREAS.map(({ tree }) => tree));
+  const missing = [];
+  for (const where of WORKSPACES) {
+    for (const folder of foldersOf(root, where)) {
+      if (!covered.has(`${folder}/src`)) missing.push(folder);
+    }
+  }
+  return missing;
+}
+
 export function checkBoundaries(root) {
   const findings = [];
+
+  for (const folder of workspacesWithNoRow(root)) {
+    findings.push({
+      file: folder,
+      reason: "the workspace has no row in the table of imports",
+    });
+  }
+
   for (const { area, tree, allow } of AREAS) {
     const areaFolder = resolve(root, area);
     const treeFolder = resolve(root, tree);
@@ -119,10 +158,11 @@ if (calledDirectly) {
   const root = process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const findings = checkBoundaries(root);
   for (const finding of findings) {
-    process.stderr.write(`${finding.file}: ${finding.specifier}: ${finding.reason}\n`);
+    const what = finding.specifier === undefined ? "" : `${finding.specifier}: `;
+    process.stderr.write(`${finding.file}: ${what}${finding.reason}\n`);
   }
   if (findings.length > 0) {
-    process.stderr.write(`${findings.length} import(s) outside the table.\n`);
+    process.stderr.write(`${findings.length} finding(s) against the table.\n`);
     process.exit(1);
   }
   process.stdout.write("imports within the table\n");
