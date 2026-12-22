@@ -143,4 +143,82 @@ hides a shape; a value with neither is written. A text is cut at 4 KB and a line
 keeps only `level`, `event`, the fields of `with()` and `"truncated": true`, so a value in a
 line that long may be gone rather than hidden. A `Map` and a `Set` are written as `{}`.
 
+## Modules, context, events and health
+
+An application has parts. A module is made by a function that receives what it needs, and
+that is the whole of dependency injection: no container, no decorator, no discovery.
+
+```ts
+import { createApplication, createContext, defineEvent, on } from "@middag-io/framework";
+
+const invoicePaid = defineEvent<{ invoiceId: string }>("invoice_paid");
+
+const billing = ({ invoices }: { invoices: Invoices }) => ({
+  name: "billing",
+  requires: ["accounts"],
+  health: [{ name: "invoices_db", run: (signal) => invoices.ping(signal) }],
+});
+
+const support = ({ mail }: { mail: Mailer }) => ({
+  name: "support",
+  // It reaches billing without importing it.
+  listeners: [on(invoicePaid, async ({ invoiceId }, context) => mail.receipt(invoiceId, context))],
+});
+
+const application = createApplication({
+  modules: [billing({ invoices }), accounts(), support({ mail })],
+});
+```
+
+`createApplication` puts the modules in order — each after the ones it requires, and
+otherwise where the list put it — and refuses a list that does not fit before anything runs:
+a name that is not `snake_case` (`module_name_invalid`), a repeated name (`module_repeated`),
+a requirement nobody has (`module_missing`), a circle (`module_circular`, with the way round)
+and two health checks of the same name (`health_check_repeated`). Each is an `AppError` with
+`kind: "not_configured"`. The application is frozen, and so are its lists and the lists
+inside each module; the lists you pass in are copied and left as they were.
+
+**The listeners run one after the other**, in the order of the modules, and before `emit`
+returns: an event is not a queue. The first that fails stops the others and its error comes
+out of `emit`. A listener that emits what it is handling, directly or through another event,
+throws `event_circular`. **The chain is kept on the context**, so two requests at the same
+time never see each other's.
+
+**One `emit` at a time, in one context.** Because the chain follows the context, two emits
+of the same event started together on the same context read as a circle, and the second is
+refused. Inside one request, `await` an `emit` before the next; two requests, each with its
+own context, run side by side as they should.
+
+**A context cannot be changed once it is made**, and that goes for who is acting: `actor`
+and `realActor` are copied and frozen, so nothing swaps them halfway through a request. The
+objects you pass in are left as they were.
+
+**A context** is made once and frozen. `correlationId` follows the same fact through other
+systems and is the `requestId` when nobody gives one; it is for tracing, and no rule reads
+it. `origin` is required and has no default. `realActor` is who acts in the name of `actor`,
+and alone it is refused. The `log` of a context already carries the request and the
+correlation.
+
+**`health()`** runs every check together, each with a limit of five seconds. One that throws,
+one that answers something else and one that does not answer in time are all `unknown`: a
+doubt is never read as a success. The whole is `passed` only when every one passed, `failed`
+when one failed, and `unknown` otherwise; with no check, `passed`. Nothing calls it by
+itself — it is for a command or a closed route.
+
+## The test doubles
+
+`@middag-io/framework/testing`, and never the package itself.
+
+```ts
+import { countingIds, fixedClock, memoryLogger } from "@middag-io/framework/testing";
+
+const clock = fixedClock("2026-12-22T10:30:00.000Z");
+clock.advance(1500);
+const ids = countingIds("req"); // req-1, req-2
+const log = memoryLogger(); // log.lines holds each line as an object
+```
+
+`memoryLogger` is the real logger with another `write`, so what it hides is exactly what the
+real one hides and a test cannot drift from it.
+
 Apache-2.0. The rest of the parts arrive one issue at a time.
