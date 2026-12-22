@@ -7,3 +7,6 @@ export { isSecret, secret } from "./secret.js";
 export type { Secret, SecretRef } from "./secret.js";
 export { fromRecord, loadConfig } from "./config.js";
 export type { ConfigSource, LoadedConfig } from "./config.js";
+export { createLogger } from "./log.js";
+export type { Logger, LogLevel } from "./log.js";
+export type { Clock, Ids } from "./runtime.js";

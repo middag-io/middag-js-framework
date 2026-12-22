@@ -40,7 +40,8 @@ test/                      what belongs to no package
 ## The rules that the checks hold
 
 - **The direction of the imports** is a table, in `scripts/boundaries.mjs` and in
-  [AGENTS.md](./AGENTS.md). An import outside it fails the build.
+  [AGENTS.md](./AGENTS.md). An import outside it fails the build, and so does a new
+  package or example that the table does not name.
 - **The public surface is what `exports` lists**, and each entry is one file at the root of
   `src/`.
 - **The two packages share one version.**
