@@ -19,7 +19,9 @@ export default tseslint.config(
   {
     // The scripts of the repository run in Node.js, and `globals` is not a dependency here.
     files: ["scripts/**/*.mjs"],
-    languageOptions: { globals: { process: "readonly", console: "readonly" } },
+    languageOptions: {
+      globals: { process: "readonly", console: "readonly", Request: "readonly" },
+    },
   },
   {
     // `lib: dom` lets these compile in both packages, and neither runtime should see them.

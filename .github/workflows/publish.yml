@@ -1,0 +1,249 @@
+name: Release
+
+# The release is gated on a green CI run of a push to main: `workflow_run` fires only
+# once CI has finished, and the gate below accepts nothing else. `workflow_dispatch`
+# from main is the way to heal a publish that half happened; every step that touches a
+# registry is skipped when the version is already there, so running it again is safe.
+#
+# Nothing here runs from an untrusted ref: the gate takes only CI runs of a push to
+# main, and a dispatch only from main. npm trusted publishing matches on the path of
+# this file, so the event that started it changes neither the identity nor the
+# provenance.
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # release-please owns the version: it reads the commits of main, keeps the release
+  # pull request up to date, and on merge cuts the tag. Both packages carry the version
+  # of the root, through `extra-files` of release-please-config.json.
+  gate:
+    name: Gate on a green CI run of the head of main
+    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      proceed: ${{ steps.head.outputs.proceed }}
+    steps:
+      - name: Require the CI commit to be the head of main
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          MAIN_SHA=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$MAIN_SHA" = "$CI_SHA" ]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main moved from $CI_SHA to $MAIN_SHA; the CI run of the newer commit releases."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: gate
+    if: ${{ needs.gate.outputs.proceed == 'true' }}
+    uses: middag-io/actions/.github/workflows/release-please.yml@release-please-v1
+    # Only reads the configuration: every write goes through the token of the release
+    # GitHub App of the organization.
+    permissions:
+      contents: read
+    with:
+      app-client-id: ${{ vars.GH_APPS_MIDDAG_CI_RELEASE_CLIENT_ID }}
+    secrets:
+      app-private-key: ${{ secrets.GH_APPS_MIDDAG_CI_RELEASE_PRIVATE_KEY }}
+
+  publish:
+    name: Publish both packages
+    needs: release
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    if: ${{ needs.release.outputs.release-created == 'true' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Reads the CI runs of the commit the tag points at.
+      actions: read
+      packages: write
+      # OIDC, for trusted publishing on npm. This repository is public, so npm writes
+      # the provenance by itself.
+      id-token: write
+    steps:
+      - name: Resolve the released tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          RELEASES: ${{ needs.release.outputs.releases }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_run" ]; then
+            TAG=$(jq -r '[.[] | select(.path == ".")][0]["tag-name"] // empty' <<<"${RELEASES:-[]}")
+            if [ -z "$TAG" ]; then
+              echo "::error::this run released no tag"
+              exit 1
+            fi
+          else
+            VERSION=$(gh api -H "Accept: application/vnd.github.raw" \
+              "repos/$REPO/contents/.release-please-manifest.json?ref=$GITHUB_SHA" | jq -r '.["."] // empty')
+            if [ -z "$VERSION" ]; then
+              echo "::error::no version in .release-please-manifest.json"
+              exit 1
+            fi
+            TAG="v$VERSION"
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "ref=refs/tags/$TAG" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.tag.outputs.ref }}
+          # Full history, so the step below can place the commit of the tag.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Nothing reaches a registry from a commit that CI never saw green.
+      - name: Require a commit verified by CI
+        if: ${{ github.event_name == 'workflow_run' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          TAG_SHA=$(git rev-parse HEAD)
+          if [ "$TAG_SHA" = "$CI_SHA" ]; then
+            exit 0
+          fi
+          if ! git merge-base --is-ancestor "$TAG_SHA" "$CI_SHA"; then
+            echo "::error::the commit of the tag, $TAG_SHA, is neither $CI_SHA nor an ancestor of it: CI never saw it."
+            exit 1
+          fi
+          GREEN=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$TAG_SHA&event=push&status=success" --jq .total_count)
+          if [ "$GREEN" -lt 1 ]; then
+            echo "::error::the commit of the tag, $TAG_SHA, has no green CI run of a push."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://npm.pkg.github.com
+
+      # Trusted publishing needs npm 11.5.2 or newer. The exact npm of a Node release is
+      # resolved at run time, so this is asserted and not assumed.
+      - name: Ensure npm is new enough for trusted publishing
+        run: |
+          set -euo pipefail
+          npm install -g npm@latest
+          NPMV=$(npm --version)
+          echo "npm $NPMV"
+          node -e "const [a,b,c]='$NPMV'.split('.').map(Number); process.exit((a>11||(a===11&&(b>5||(b===5&&c>=2))))?0:1)" \
+            || { echo "::error::npm $NPMV is older than 11.5.2, which trusted publishing needs"; exit 1; }
+
+      - run: npm ci
+      - run: npm run build
+
+      # The files that are published are written here, once, and both registries get
+      # these same ones. Nothing is packed from the working tree.
+      - name: Pack both packages at the version of the release
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          PACKED=$(mktemp -d)
+          echo "PACKED=$PACKED" >> "$GITHUB_ENV"
+          node scripts/pack.mjs --version "$VERSION" --out "$PACKED"
+
+      - name: Refuse what may not be published
+        run: node scripts/check-pack.mjs "$PACKED"
+
+      # `framework` first: `framework-hono` names it as a peer at the exact version.
+      - name: Publish to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          for NAME in framework framework-hono; do
+            if npm view "@middag-io/$NAME@$VERSION" version >/dev/null 2>&1; then
+              echo "@middag-io/$NAME@$VERSION is already on GitHub Packages, skipping."
+              continue
+            fi
+            npm publish "$PACKED/middag-io-$NAME-$VERSION.tgz" --tag latest
+          done
+
+      - name: Publish to npm, with provenance
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          # No token anywhere: the identity comes from OIDC. An `_authToken` for
+          # registry.npmjs.org, even an empty one, turns trusted publishing off.
+          echo "@middag-io:registry=https://registry.npmjs.org" > "$PACKED/.npmrc"
+          for NAME in framework framework-hono; do
+            if curl -sf "https://registry.npmjs.org/@middag-io%2f$NAME/$VERSION" >/dev/null; then
+              echo "@middag-io/$NAME@$VERSION is already on npm, skipping."
+              continue
+            fi
+            (cd "$PACKED" && npm publish "middag-io-$NAME-$VERSION.tgz" --provenance --access public --tag latest)
+          done
+
+  # What a person who never saw this repository gets: both packages from npm, in an
+  # empty folder, with no token, and the example of the README answering.
+  installs:
+    name: Install from npm in an empty folder
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .nvmrc
+            scripts/installs-from-npm.mjs
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install both packages and answer /health
+        env:
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          set -euo pipefail
+          WHERE=$(mktemp -d)
+          cp scripts/installs-from-npm.mjs "$WHERE/"
+          cd "$WHERE"
+          npm init -y >/dev/null
+          npm pkg set type=module >/dev/null
+          # The registry takes its time to serve a version that was just published.
+          for ATTEMPT in $(seq 1 30); do
+            if npm install --no-audit --no-fund \
+              "@middag-io/framework@$VERSION" "@middag-io/framework-hono@$VERSION" hono zod; then
+              break
+            fi
+            if [ "$ATTEMPT" -eq 30 ]; then
+              echo "::error::npm did not serve $VERSION within five minutes"
+              exit 1
+            fi
+            sleep 10
+          done
+          node installs-from-npm.mjs
