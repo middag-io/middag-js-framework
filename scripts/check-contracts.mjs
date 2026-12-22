@@ -1,0 +1,526 @@
+// Says whether the public types of this repository have broken what somebody already
+// wrote against them. `typescript` is the only dependency, because this has to run
+// against a package taken from npm, where nothing of ours is installed.
+//
+// How it reads a change, and why in two directions. A consumer holds a value of the type
+// and reads it: for them the new type has to be usable where the old one was, so **new is
+// assigned to old**. An adapter writes a value of the type: for them the old type has to
+// still be accepted where the new one is asked for, so **old is assigned to new**. A type
+// that both sides touch has to pass both. A function or a class is only ever called, so
+// only the first direction is asked of it.
+//
+// The step that turns a method into a property is not a detail. TypeScript compares the
+// parameters of a *method* in both directions on purpose — it is the one unsound
+// assignment the language keeps for convenience — so a method that starts accepting less
+// still looks compatible. The same signature written as a property with a function type
+// is compared strictly, and that is what finds it. `test/fixtures/contracts` has the
+// cases, and one of them fails on purpose when this step is taken out.
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** Where the two sides are put: inside the tree, so that `node_modules` is found above. */
+const WORK = join(root, "node_modules", ".contracts");
+
+const COMPILER = {
+  strict: true,
+  // The one that makes a function type compare its parameters strictly. Without it the
+  // step that turns methods into properties would buy nothing.
+  strictFunctionTypes: true,
+  exactOptionalPropertyTypes: true,
+  noEmit: true,
+  skipLibCheck: true,
+  target: ts.ScriptTarget.ES2022,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  types: [],
+};
+
+/**
+ * Turns every method into a property holding a function type, in an interface, a type
+ * literal or a declared class.
+ *
+ * This is the whole reason the comparison finds anything about parameters. Taking it out
+ * is meant to break `test/fixtures/contracts`, not to pass quietly.
+ */
+export function methodsAsProperties(text, fileName) {
+  const source = ts.createSourceFile(
+    fileName,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const anyType = () => ts.factory.createKeywordTypeNode(ts.SyntaxKind.AnyKeyword);
+
+  const transformer = (context) => {
+    const visit = (node) => {
+      const seen = ts.visitEachChild(node, visit, context);
+      if (ts.isMethodSignature(seen)) {
+        return ts.factory.createPropertySignature(
+          seen.modifiers,
+          seen.name,
+          seen.questionToken,
+          ts.factory.createFunctionTypeNode(
+            seen.typeParameters,
+            seen.parameters,
+            seen.type ?? anyType(),
+          ),
+        );
+      }
+      if (ts.isMethodDeclaration(seen) && seen.body === undefined) {
+        return ts.factory.createPropertyDeclaration(
+          seen.modifiers,
+          seen.name,
+          seen.questionToken,
+          ts.factory.createFunctionTypeNode(
+            seen.typeParameters,
+            seen.parameters,
+            seen.type ?? anyType(),
+          ),
+          undefined,
+        );
+      }
+      return seen;
+    };
+    return (file) => ts.visitNode(file, visit);
+  };
+
+  const result = ts.transform(source, [transformer]);
+  const printed = ts
+    .createPrinter({ newLine: ts.NewLineKind.LineFeed })
+    .printFile(result.transformed[0]);
+  result.dispose();
+  return printed;
+}
+
+/** `@middag-io/framework` inside a copied `.d.ts` has to mean the copy beside it. */
+function pointAtTheCopy(text, from, names) {
+  let said = text;
+  for (const [name, where] of Object.entries(names)) {
+    const to = relative(from, where).split("\\").join("/");
+    const path = to.startsWith(".") ? to : `./${to}`;
+    said = said.split(`"${name}"`).join(`"${path}"`).split(`'${name}'`).join(`'${path}'`);
+  }
+  return said;
+}
+
+/** Copies the `.d.ts` of one side, with both rewritings applied. */
+function layOut(fromFolder, toFolder, siblings, { asMethods = false } = {}) {
+  mkdirSync(toFolder, { recursive: true });
+  for (const name of readdirSync(fromFolder)) {
+    const from = join(fromFolder, name);
+    if (!name.endsWith(".d.ts")) continue;
+    const text = readFileSync(from, "utf8");
+    const pointed = pointAtTheCopy(text, toFolder, siblings);
+    writeFileSync(join(toFolder, name), asMethods ? pointed : methodsAsProperties(pointed, name));
+  }
+}
+
+/**
+ * The names that cannot be compared across two builds, because they are not structural.
+ *
+ * Two of our own types are nominal on purpose: a class with a `#private` member, and an
+ * interface keyed by a `unique symbol`, which is what makes a `Route` impossible to write
+ * by hand. Each build declares its own symbol and its own class, so TypeScript is right to
+ * say the two copies differ — and would say it for a change that broke nothing. It is a
+ * limit of comparing a package with another copy of itself, not an answer about the
+ * change, so these are listed by name as uncompared and never reported as a break. What
+ * covers them is `packages/*api*.md`, where any change to them shows up in the diff.
+ *
+ * A name that only mentions one of these inherits it: a function that answers a `Route`
+ * cannot be compared either.
+ */
+export function nominalNames(folder) {
+  const files = readdirSync(folder).filter((name) => name.endsWith(".d.ts"));
+  const declarations = new Map();
+  const nominal = new Set();
+
+  for (const name of files) {
+    const file = join(folder, name);
+    const source = ts.createSourceFile(
+      file,
+      readFileSync(file, "utf8"),
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const symbols = new Set();
+    // `declare const routed: unique symbol` — the key that makes a type of ours nominal.
+    const findSymbols = (node) => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.type !== undefined &&
+        node.type.getText(source).includes("unique symbol")
+      ) {
+        symbols.add(node.name.text);
+      }
+      ts.forEachChild(node, findSymbols);
+    };
+    findSymbols(source);
+
+    const visit = (node) => {
+      const named =
+        (ts.isInterfaceDeclaration(node) ||
+          ts.isTypeAliasDeclaration(node) ||
+          ts.isClassDeclaration(node) ||
+          ts.isFunctionDeclaration(node)) &&
+        node.name !== undefined
+          ? node.name.text
+          : ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
+            ? node.name.text
+            : undefined;
+      if (named !== undefined) {
+        const text = node.getText(source);
+        declarations.set(named, text);
+        const hidden =
+          /(^|\s)#\w|(^|\s)private\s/.test(text) ||
+          [...symbols].some((one) => text.includes(`[${one}]`));
+        if (hidden) nominal.add(named);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+
+  // A name that mentions a nominal one is nominal too, as far as this can tell.
+  for (let again = true; again;) {
+    again = false;
+    for (const [name, text] of declarations) {
+      if (nominal.has(name)) continue;
+      for (const one of nominal) {
+        if (new RegExp(`\\b${one}\\b`).test(text)) {
+          nominal.add(name);
+          again = true;
+          break;
+        }
+      }
+    }
+  }
+
+  return nominal;
+}
+
+/** What an exported name is, which says which directions are asked of it. */
+function kindOf(declarations) {
+  const first = declarations?.[0];
+  if (first === undefined) return "unknown";
+  if (ts.isInterfaceDeclaration(first)) {
+    return first.typeParameters?.length ? "generic" : "type";
+  }
+  if (ts.isTypeAliasDeclaration(first)) {
+    return first.typeParameters?.length ? "generic" : "type";
+  }
+  if (ts.isClassDeclaration(first)) return first.typeParameters?.length ? "generic" : "value";
+  if (ts.isFunctionDeclaration(first) || ts.isVariableDeclaration(first)) return "value";
+  if (ts.isModuleDeclaration(first) || ts.isEnumDeclaration(first)) return "unknown";
+  return "unknown";
+}
+
+/** The exported names of one entry, with what each of them is. */
+function exportsOf(entry) {
+  const program = ts.createProgram([entry], COMPILER);
+  const checker = program.getTypeChecker();
+  const source = program.getSourceFile(entry);
+  if (source === undefined) return undefined;
+  const symbol = checker.getSymbolAtLocation(source);
+  if (symbol === undefined) return new Map();
+  const found = new Map();
+  for (const one of checker.getExportsOfModule(symbol)) {
+    const aliased = one.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(one) : one;
+    found.set(one.name, kindOf(aliased.declarations ?? one.declarations));
+  }
+  return found;
+}
+
+/** The two sides are folders of ours; a reader wants to see "old" and "new", not a path. */
+function plainly(said, folder) {
+  const quoted = folder
+    .split("\\")
+    .join("/")
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return said
+    .replace(new RegExp(`import\\("${quoted}/(old|new)/[^"]*"\\)`, "g"), "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** One line of the file that is compiled, and what it was asked about. */
+function assignmentsOf(shared, grows, entry) {
+  const name = entry.replace(/\.d\.ts$/, "");
+  const lines = [
+    `import type * as Old from "./old/${name}";`,
+    `import type * as New from "./new/${name}";`,
+    "",
+  ];
+  const asked = new Map();
+  let at = 0;
+  const say = (text, about) => {
+    lines.push(text);
+    if (about !== undefined) asked.set(lines.length, about);
+  };
+
+  for (const [name, kind] of shared) {
+    at += 1;
+    if (kind === "type") {
+      say(`declare const n${at}: New.${name};`);
+      say(`declare const o${at}: Old.${name};`);
+      // A list that `contracts/values.json` says may grow is not asked the first
+      // question: a value a MINOR adds is exactly what would fail it. The second is
+      // still asked, so taking a value away is still found.
+      if (!grows.has(name)) {
+        // Who reads a value of this type: the new one has to serve where the old did.
+        say(`export const a${at}: Old.${name} = n${at};`, { name, who: "who uses it" });
+      }
+      // Who writes one: what they already write has to be accepted still.
+      say(`export const b${at}: New.${name} = o${at};`, { name, who: "who implements it" });
+      continue;
+    }
+    say(`declare const n${at}: typeof New.${name};`);
+    say(`export const a${at}: typeof Old.${name} = n${at};`, { name, who: "who calls it" });
+  }
+
+  return { text: lines.join("\n") + "\n", asked };
+}
+
+/**
+ * Compares one entry of one package, old against new.
+ *
+ * `asMethods` leaves the methods as methods, which is how the fixtures prove that the
+ * step is load-bearing: with it the parameter cases are not found.
+ */
+export function compareEntry({
+  old: oldFolder,
+  new: newFolder,
+  where,
+  asMethods = false,
+  grows = new Set(),
+  entry = "index.d.ts",
+}) {
+  const folder = join(WORK, where);
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+
+  const oldOut = join(folder, "old");
+  const newOut = join(folder, "new");
+  // A package of ours named inside the types means the copy of the same side.
+  layOut(oldFolder, oldOut, { "@middag-io/framework": join(oldOut, "index") }, { asMethods });
+  layOut(newFolder, newOut, { "@middag-io/framework": join(newOut, "index") }, { asMethods });
+
+  const oldNames = exportsOf(join(oldOut, entry));
+  const newNames = exportsOf(join(newOut, entry));
+  if (oldNames === undefined || newNames === undefined) {
+    return {
+      findings: [{ name: where, who: "the whole entry", said: "its types could not be read" }],
+      removed: [],
+      unreadable: [],
+    };
+  }
+
+  const removed = [...oldNames.keys()].filter((name) => !newNames.has(name));
+  const nominal = new Set([...nominalNames(oldOut), ...nominalNames(newOut)]);
+  const shared = [];
+  const unreadable = [];
+  for (const [name, kind] of oldNames) {
+    if (!newNames.has(name)) continue;
+    const now = newNames.get(name);
+    if (nominal.has(name)) {
+      unreadable.push({
+        name,
+        why: "it is nominal — a private member or a unique symbol — so two builds never match",
+      });
+      continue;
+    }
+    if (kind === "generic" || now === "generic") {
+      unreadable.push({ name, why: "it takes parameters of its own" });
+      continue;
+    }
+    if (kind === "unknown" || now === "unknown") {
+      unreadable.push({ name, why: "this script does not know how to hold one" });
+      continue;
+    }
+    if (kind !== now) {
+      unreadable.push({ name, why: `it was a ${kind} and is now a ${now}` });
+      continue;
+    }
+    shared.push([name, now]);
+  }
+
+  const { text, asked } = assignmentsOf(shared, grows, entry);
+  const check = join(folder, "check.ts");
+  writeFileSync(check, text);
+
+  const program = ts.createProgram([check], COMPILER);
+  const source = program.getSourceFile(check);
+  const findings = [];
+  for (const diagnostic of program.getSemanticDiagnostics(source)) {
+    if (diagnostic.start === undefined || source === undefined) continue;
+    const line = source.getLineAndCharacterOfPosition(diagnostic.start).line + 1;
+    const about = asked.get(line);
+    const said = plainly(ts.flattenDiagnosticMessageText(diagnostic.messageText, " "), folder);
+    findings.push(about === undefined ? { name: "?", who: "somewhere", said } : { ...about, said });
+  }
+
+  return { findings, removed, unreadable };
+}
+
+/** The lists that `contracts/values.json` says may grow, by the type they are declared in. */
+export function growableTypes(root) {
+  let file;
+  try {
+    file = JSON.parse(readFileSync(join(root, "contracts", "values.json"), "utf8"));
+  } catch {
+    return new Set();
+  }
+  const grows = new Set();
+  for (const [name, said] of Object.entries(file.lists ?? {})) {
+    // `Effect.change` is a list inside a type: the type it sits in is what is compared.
+    if (said?.grows === true) grows.add(name.split(".")[0]);
+  }
+  return grows;
+}
+
+/**
+ * The side already published, or the one written down.
+ *
+ * Until a version of a package is on npm there is nothing released to compare against, so
+ * `test/fixtures/contracts/base` holds the types this repository starts from. The day the
+ * first version is published the npm side takes over on its own, and the fixture becomes
+ * the history of where it began.
+ */
+function sideAlreadyOut(name, folder, temp) {
+  const asked = spawnSync("npm", ["view", name, "version", "--json"], { encoding: "utf8" });
+  if (asked.status !== 0 || asked.stdout.trim() === "") {
+    const base = join(root, "test", "fixtures", "contracts", "base", folder);
+    if (!existsSync(base)) return undefined;
+    return { folder: base, from: "test/fixtures/contracts/base" };
+  }
+  const version = JSON.parse(asked.stdout);
+  const latest = Array.isArray(version) ? version[version.length - 1] : version;
+  const into = join(temp, folder);
+  mkdirSync(into, { recursive: true });
+  const packed = spawnSync(
+    "npm",
+    ["pack", `${name}@${latest}`, "--pack-destination", into, "--json"],
+    {
+      encoding: "utf8",
+    },
+  );
+  if (packed.status !== 0) return undefined;
+  const [made] = JSON.parse(packed.stdout);
+  const out = spawnSync("tar", ["-xzf", join(into, made.filename), "-C", into], {
+    encoding: "utf8",
+  });
+  if (out.status !== 0) return undefined;
+  return { folder: join(into, "package", "dist"), from: `npm ${name}@${latest}` };
+}
+
+/** Every package, with the entries of its `exports` and the file of types each names. */
+function published(root) {
+  const found = [];
+  for (const folder of readdirSync(join(root, "packages"))) {
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(join(root, "packages", folder, "package.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    const entries = [];
+    for (const [entry, what] of Object.entries(manifest.exports ?? {})) {
+      const types = typeof what === "string" ? undefined : what?.types;
+      entries.push({ entry, file: typeof types === "string" ? types.split("/").pop() : undefined });
+    }
+    found.push({ name: manifest.name, folder, entries });
+  }
+  return found;
+}
+
+function report(out, { name, entry, from, result }) {
+  const where = `${name} ${entry}`;
+  out.write(`\n== ${where}, against ${from} ==\n`);
+  for (const gone of result.removed) {
+    out.write(`  BREAK  ${gone}: it was exported and is not any more\n`);
+  }
+  for (const finding of result.findings) {
+    out.write(`  BREAK  ${finding.name}, for ${finding.who}: ${finding.said}\n`);
+  }
+  for (const one of result.unreadable) {
+    out.write(`  unread ${one.name}: ${one.why}\n`);
+  }
+  if (result.removed.length + result.findings.length === 0) {
+    out.write(
+      result.unreadable.length === 0
+        ? "  nothing broken\n"
+        : "  nothing broken, of what could be read\n",
+    );
+  }
+  return result.removed.length + result.findings.length;
+}
+
+const calledDirectly =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+
+if (calledDirectly) {
+  const temp = mkdtempSync(join(tmpdir(), "contracts-"));
+  const grows = growableTypes(root);
+  let breaks = 0;
+  let unread = 0;
+  try {
+    for (const one of published(root)) {
+      const side = sideAlreadyOut(one.name, one.folder, temp);
+      if (side === undefined) {
+        process.stderr.write(`\n== ${one.name} ==\n  there is nothing to compare against\n`);
+        breaks += 1;
+        continue;
+      }
+      for (const { entry, file } of one.entries) {
+        if (file === undefined) {
+          process.stderr.write(
+            `\n== ${one.name} ${entry} ==\n  the entry of exports names no types\n`,
+          );
+          breaks += 1;
+          continue;
+        }
+        const result = compareEntry({
+          old: side.folder,
+          new: join(root, "packages", one.folder, "dist"),
+          where: `${one.folder}${entry.replace(/[^a-z0-9]+/gi, "-")}`,
+          entry: file,
+          grows,
+        });
+        breaks += report(process.stdout, { name: one.name, entry, from: side.from, result });
+        unread += result.unreadable.length;
+      }
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+
+  if (unread > 0) {
+    process.stdout.write(
+      `\n${unread} type(s) could not be compared, and are listed above by name. That is what they are: ` +
+        "a type nobody looked at. It is said here so that it is read, not so that it is ignored.\n",
+    );
+  }
+  if (breaks > 0) {
+    process.stderr.write(
+      `\n${breaks} break(s) of the public contract. A break on purpose passes with the label ` +
+        "`breaking` on the pull request and an entry in `UPGRADING.md`, with the code before and after.\n",
+    );
+    process.exit(1);
+  }
+  process.stdout.write("\nthe public contract still holds\n");
+}
