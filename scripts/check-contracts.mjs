@@ -224,8 +224,15 @@ function kindOf(declarations) {
   if (ts.isTypeAliasDeclaration(first)) {
     return first.typeParameters?.length ? "generic" : "type";
   }
-  if (ts.isClassDeclaration(first)) return first.typeParameters?.length ? "generic" : "value";
-  if (ts.isFunctionDeclaration(first) || ts.isVariableDeclaration(first)) return "value";
+  // A generic function is as far out of reach as a generic type, and for a reason worth
+  // writing down: TypeScript relates two generic signatures by unifying their parameters,
+  // so a difference inside one of them can vanish. Measured on `createApplication`: the
+  // same narrowing of a parameter is found on a plain function and missed on a generic
+  // one. It is listed by name rather than counted as checked.
+  if (ts.isClassDeclaration(first) || ts.isFunctionDeclaration(first)) {
+    return first.typeParameters?.length ? "generic" : "value";
+  }
+  if (ts.isVariableDeclaration(first)) return "value";
   if (ts.isModuleDeclaration(first) || ts.isEnumDeclaration(first)) return "unknown";
   return "unknown";
 }
@@ -345,7 +352,10 @@ export function compareEntry({
       continue;
     }
     if (kind === "generic" || now === "generic") {
-      unreadable.push({ name, why: "it takes parameters of its own" });
+      unreadable.push({
+        name,
+        why: "it takes parameters of its own, and two of those are compared by unifying them",
+      });
       continue;
     }
     if (kind === "unknown" || now === "unknown") {
@@ -374,7 +384,7 @@ export function compareEntry({
     findings.push(about === undefined ? { name: "?", who: "somewhere", said } : { ...about, said });
   }
 
-  return { findings, removed, unreadable };
+  return { findings, removed, unreadable, compared: shared.map(([name]) => name) };
 }
 
 /** The lists that `contracts/values.json` says may grow, by the type they are declared in. */
@@ -467,6 +477,7 @@ function report(out, { name, entry, from, result }) {
         : "  nothing broken, of what could be read\n",
     );
   }
+  out.write(`  ${result.compared.length} compared, ${result.unreadable.length} not\n`);
   return result.removed.length + result.findings.length;
 }
 

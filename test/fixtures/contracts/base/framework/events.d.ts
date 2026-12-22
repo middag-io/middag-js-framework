@@ -23,6 +23,12 @@ export interface Events {
      */
     emit<P>(event: EventType<P>, payload: P, context: Context): Promise<void>;
 }
-/** Builds the events of an application from the listeners of its modules, in order. */
+/**
+ * Builds the events of an application from the listeners of its modules, in order.
+ *
+ * The list is read the first time something is emitted, and not here, so that an
+ * application can hand these events to a module that it is still making. Nothing is
+ * emitted while an application is being built.
+ */
 export declare function eventsOf(listeners: readonly Listener[]): Events;
 //# sourceMappingURL=events.d.ts.map

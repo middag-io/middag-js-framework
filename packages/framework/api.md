@@ -78,7 +78,7 @@ export interface Context {
 
 // @public
 export function createApplication<Routes = never>(options: {
-    modules: readonly Module<Routes>[];
+    modules: readonly (Module<Routes> | ((events: Events) => Module<Routes>))[];
 }): Application<Routes>;
 
 // @public
