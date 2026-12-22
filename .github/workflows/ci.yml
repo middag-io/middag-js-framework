@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+
+  node-22:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The newest 22.x. `engines` accepts 22.12, which is what the packages need; the
+          # tools do not run there, because `undici` reads `zlib.createZstdDecompress` when
+          # it loads and that arrived in 22.15.
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx vitest run --project node
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: middag-io/actions/node-npm-scan@node-npm-scan-v1
+        with:
+          blocking-severities: critical, high
+
+  ci-gate:
+    if: always()
+    needs: [check, node-22, audit]
+    runs-on: ubuntu-latest
+    steps:
+      - name: The other jobs have to succeed
+        run: |
+          if [ "${{ needs.check.result }}" != "success" ] \
+            || [ "${{ needs.node-22.result }}" != "success" ] \
+            || [ "${{ needs.audit.result }}" != "success" ]; then
+            echo "check=${{ needs.check.result }} node-22=${{ needs.node-22.result }} audit=${{ needs.audit.result }}"
+            exit 1
+          fi
