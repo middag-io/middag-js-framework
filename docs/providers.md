@@ -61,7 +61,7 @@ What works, what works with a limit and what does not work in each place where t
 
 ## Mail
 
-**SMTP is the adapter of both places**, in `@middag-io/framework/smtp`, over `nodemailer`. The project changes provider by changing the address and the credential. The binding of Cloudflare Email Service is an option in `framework-cloudflare`.
+**SMTP is the adapter of both places**, in `@middag-io/framework/smtp`, over `nodemailer`. The project changes provider by changing the address and the credential. The binding of Cloudflare Email Service has no release: SMTP already works from a Worker.
 
 |                                                       | Cloudflare                                                                        | Node.js                            |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------- | ---------------------------------- |
