@@ -14,8 +14,8 @@ npm run check
 ```
 
 `npm run check` is what the CI runs, in this order: `build`, `typecheck`, `lint`,
-`format:check`, `test:coverage` and `check:packages`. A pull request that does not end it
-with `0` is not ready.
+`format:check`, `test:coverage`, `check:packages`, `check:api` and `check:contracts`. A pull
+request that does not end it with `0` is not ready.
 
 | Command                           | What it does                                                     |
 | --------------------------------- | ---------------------------------------------------------------- |
@@ -26,6 +26,9 @@ with `0` is not ready.
 | `npm test`                        | Builds, then Vitest in the projects `node` and `workers`         |
 | `npm run test:coverage`           | The same, with Istanbul and a floor of 90% over `packages/*/src` |
 | `npm run check:packages`          | `publint`, `attw`, and the packed files in an empty folder       |
+| `npm run check:api`               | `packages/*/api*.md` against the public types                    |
+| `npm run api:update`              | Writes those reports after a change of the public types          |
+| `npm run check:contracts`         | Whether a change breaks who uses or implements these types       |
 
 ## The shape of the repository
 
@@ -36,6 +39,41 @@ examples/service/          the example, never published
 scripts/boundaries.mjs     the direction of the imports
 test/                      what belongs to no package
 ```
+
+## Changing a public type
+
+Adding is free, taking away is not, and there is a way between the two.
+
+**An optional member** is added and nothing else happens. `region?: string` on an interface
+that only the application writes breaks nobody: who already writes one of these still does.
+Run `npm run api:update` so the report shows it, and that is the whole change. The same goes
+for a new value in one of the lists `contracts/values.json` marks as able to grow, and for a
+new export.
+
+**A required member on an interface that adapters implement is a break**, even though it
+looks like an addition. Everybody who already implements it stops compiling. Give it a
+default and make it optional, or take the long way below.
+
+**Deprecating** is how the long way starts. The member stays, it works, and its doc comment
+says `@deprecated`, what to use instead, and from when:
+
+```ts
+export interface Store {
+  /** @deprecated since 0.3 — use `read()`, which answers `undefined` instead of throwing. */
+  get(key: string): string;
+  read(key: string): string | undefined;
+}
+```
+
+Nothing is refused: `check:contracts` sees a member that is still there. The release notes
+say it, and the next MAJOR is where it goes.
+
+**Removing** is the break. The pull request carries the label `breaking`, which a maintainer
+puts on, and an entry in `UPGRADING.md` with the code before and after. The `contracts` job
+refuses it without both, and the entry is what the person reading the upgrade has.
+
+**After any of the three**, `npm run api:update` and commit the reports: they are the diff
+the reviewer reads.
 
 ## The rules that the checks hold
 
