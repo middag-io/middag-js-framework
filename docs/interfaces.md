@@ -170,7 +170,7 @@ export declare function forCustomer(context: Context, customerRef: string): Cont
 export declare function endContext(context: Context): Promise<void>;
 ```
 
-**On Workers, each `Context` opens its own connection.** A connection made in one request does not answer in the next one, and the request waits until its limit. The client does this alone, so the `Store` can be made once.
+**On Workers, each `Context` opens its own connection.** A connection made in one request cannot be counted on in the next one: in the local runtime the request waits until its limit. On Cloudflare it [answered in the trial](./providers.md#databases), and nothing promises that it will. The client does this alone, so the `Store` can be made once.
 
 - **It closes** when the request or the job ends, by `endContext()`, after the last byte of the answer. Nothing opens after that, also from a copy of the context. A context made by `forCustomer()` ends with the one it came from.
 - **A call with no `Context`**, such as `may()`, `relay()`, `recover()`, `open()` and `purge()`, opens its own connection and closes it before it answers.
@@ -520,6 +520,14 @@ export interface RunnerOptions {
   // A permission of the project, asked beside CustomerAccess when
   // the job acts for a person
   mayRun?(job: ClaimedJob): Promise<boolean>;
+  // Only for a service that suspends customers
+  suspension?: {
+    isSuspended(customerRef: string): Promise<boolean>;
+    // How long a job waits: 3 when absent, from 1 to 30
+    limitDays?: number;
+    // Required when limitDays is more than 3
+    reason?: string;
+  };
 }
 
 export type JobStatus = "pending" | "running" | "held" | "ended";
@@ -538,6 +546,8 @@ export interface JobRecord {
   failures: number;
   createdAt: Date;
   deadlineAt: Date;
+  // Since when it waits for a suspended customer
+  suspendedAt: Date | null;
   endedAt: Date | null;
 }
 export interface JobAttempt {
@@ -594,6 +604,8 @@ const runner = store.runner({ application, queue, log });
 - **A deploy does not cancel a job.** The `signal` of a job stops for three reasons: the process is ending, the time is over, or a person asked to cancel. `cancelRequested()` says if it was the person. A job that answers `stopped` when nobody asked goes back to wait. If the process was ending, that does not count as a failure; if the time was over, it does, or a job that is always late would run until its deadline. This holds for a type with `hold` too: a code that answers `stopped` knows that nothing was left in the air.
 - **A job that charges and runs again too early waits.** `idempotency_in_progress` becomes `later`, and not a failure or a stop.
 - **The limit that counts is the one in the table.** Queues and `pg-boss` also count, and theirs is only a ceiling above ours.
+- **The job of a suspended customer waits, and has an end.** Before it runs a job with `wait`, `run()` asks `isSuspended()`. If the answer is yes, the job goes back to `pending`, with the code `customer_suspended`, and is asked again within 15 minutes. This is not a failure, and `deadlineSeconds` does not run during the wait. When the customer is back, the job runs. **Past the limit, it ends as `cancelled` with `suspension_limit`**, and the customer sees it in the `JobRecord` and can ask again. A job that is already running is not stopped. When `isSuspended()` fails, the job waits as `later`, and does not run.
+- **The limit belongs to the service**, and the framework refuses to start with more than 30 days, or with more than 3 and no `reason`: `suspension_limit_invalid`. A service that suspends nobody leaves `suspension` out, and every job runs.
 - **Two jobs with the same `exclusive`** never run at the same time. The second goes back to wait, and that does not count as a failure. A job on hold is not running, so it does not keep the place. For a charge, what keeps it is the subject of the `PaidCall`.
 - **A job on hold says how far it went:** `held_no_intent`, when it never called `intend()`, and `held_with_intent`. In a type that only charges by `PaidCalls`, the first one is safe to repeat. The way is `resolve("failed")` and then `repeat()`, which refuses a job on hold.
 - **`also`** puts more writes in the same transaction as the change, such as a record of who asked for it. In a context with no customer, the user is `framework`, which cannot write in the tables of the project. A table that receives this record gives it `INSERT`, and only for rows with no customer.
@@ -714,6 +726,9 @@ export interface JobType<In, Out = In> {
   // "person": the access of who asked is checked when it runs.
   // "service": it is owed anyway, such as a receipt.
   readonly actsFor: "person" | "service";
+  // While the customer is suspended. "wait": it serves the
+  // customer. "continue": a charge or a notice, which goes on.
+  readonly whenSuspended: "wait" | "continue";
   // Until when a key holds: the job exists, or it starts to run
   readonly keyScope: "record" | "pending";
   // Whether the payload has personal data
@@ -866,6 +881,32 @@ export interface HttpClient {
     body: Uint8Array;
   }>;
 }
+// What makes one exchange. fetchTransport() is for Workers, and
+// nodeTransport(), in /http-node, also checks the address
+export interface HttpTransport {
+  send(request: {
+    url: URL;
+    method: string;
+    headers: Headers;
+    body?: string | Uint8Array;
+    signal: AbortSignal;
+    // The host is in the list that the project trusts
+    allowed: boolean;
+  }): Promise<{
+    status: number;
+    headers: Headers;
+    body: ReadableStream<Uint8Array> | null;
+  }>;
+}
+// In /notices. A notice in the format of Standard Webhooks
+export declare function checkNotice(input: {
+  headers: Headers;
+  rawBody: Uint8Array;
+  // More than one while a key is being changed
+  secrets: readonly Secret[];
+  clock: Clock;
+  toleranceSeconds?: number;
+}): Promise<{ id: string; sentAt: Date }>;
 export interface Mailer {
   send(message: {
     id: string;
