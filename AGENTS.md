@@ -40,7 +40,8 @@ relative import that leaves its own tree also fails.
 
 | Where                              | May import                                                        |
 | ---------------------------------- | ----------------------------------------------------------------- |
-| `packages/framework`               | `@logtape/logtape`, `@logtape/redaction`, `@standard-schema/spec` |
+| `packages/framework/src/log.ts`    | `@logtape/logtape`, `@logtape/redaction`, `@standard-schema/spec` |
+| the rest of `packages/framework`   | `@standard-schema/spec`                                           |
 | `packages/framework-hono`          | `@middag-io/framework`, `hono`, `@standard-schema/spec`           |
 | `examples/service/src/domain`      | `@middag-io/framework`                                            |
 | the rest of `examples/service/src` | the two packages, `hono`, `zod`, `@hono/node-server`              |

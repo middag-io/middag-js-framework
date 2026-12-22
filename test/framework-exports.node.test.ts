@@ -21,6 +21,11 @@ test("the package does not depend on a schema library", async () => {
   };
   const dependencies = Object.keys(manifest.dependencies ?? {});
   expect(dependencies).not.toContain("zod");
-  // The schema is of the application, from any library that follows Standard Schema.
-  expect(dependencies).toEqual(["@standard-schema/spec"]);
+  // The schema is of the application, from any library that follows Standard Schema. The
+  // list is exact on purpose: a new dependency of the package is a decision, not a fix.
+  expect(dependencies.sort()).toEqual([
+    "@logtape/logtape",
+    "@logtape/redaction",
+    "@standard-schema/spec",
+  ]);
 });

@@ -27,9 +27,15 @@ export const AREAS = [
     ],
   },
   {
-    area: "packages/framework/src",
+    // Only this file sees LogTape, so that the library inside the log can change later.
+    area: "packages/framework/src/log.ts",
     tree: "packages/framework/src",
     allow: ["@logtape/logtape", "@logtape/redaction", "@standard-schema/spec"],
+  },
+  {
+    area: "packages/framework/src",
+    tree: "packages/framework/src",
+    allow: ["@standard-schema/spec"],
   },
   {
     area: "packages/framework-hono/src",
@@ -67,14 +73,15 @@ export function checkBoundaries(root) {
   for (const { area, tree, allow } of AREAS) {
     const areaFolder = resolve(root, area);
     const treeFolder = resolve(root, tree);
-    let exists;
+    let found;
     try {
-      exists = statSync(areaFolder).isDirectory();
+      found = statSync(areaFolder);
     } catch {
-      exists = false;
+      continue;
     }
-    if (!exists) continue;
-    for (const file of filesOf(areaFolder)) {
+    // An area is a folder, or a single file when one file alone may import something.
+    const inArea = found.isDirectory() ? filesOf(areaFolder) : [areaFolder];
+    for (const file of inArea) {
       // A narrower area already answered for this file.
       const owner = AREAS.find((candidate) => {
         const folder = resolve(root, candidate.area) + sep;
