@@ -1,0 +1,14 @@
+{
+  "name": "@middag-io/example-service",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@hono/node-server": "2.1.12",
+    "@middag-io/framework": "0.0.0",
+    "@middag-io/framework-hono": "0.0.0",
+    "hono": "5.0.3",
+    "zod": "4.6.7"
+  }
+}

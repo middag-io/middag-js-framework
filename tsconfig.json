@@ -1,0 +1,4 @@
+{
+  "files": [],
+  "references": [{ "path": "./packages/framework" }, { "path": "./packages/framework-hono" }]
+}
