@@ -16,7 +16,15 @@ export interface ConfigSource {
 
 /** What `loadConfig` answers: the values, and where each one came from. */
 export interface LoadedConfig<T> {
-  /** What the schema gave back, frozen when it is a plain object. */
+  /**
+   * What the schema gave back. A plain object is frozen, and so is every plain object and
+   * every array inside it, as deep as they go: a setting that can be rewritten halfway
+   * through a run is a setting that says one thing to the code that read it at the start
+   * and another to the code that reads it later.
+   *
+   * Nothing else is touched. A `Secret`, a date, or whatever else a schema builds is left
+   * as it is, because freezing one of those changes what it can do.
+   */
   values: T;
   /** Each name, in alphabetical order, with its origin and the ones it won over. No value. */
   explain(): readonly {
@@ -68,6 +76,29 @@ function isPlainObject(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
+}
+
+/**
+ * Freezes the settings as deep as they are made of plain objects and arrays, and stops at
+ * anything else. A `Secret`, a date or a map built by the schema is left alone: freezing
+ * one of those takes away what it can do, and none of them is a bag of settings.
+ *
+ * It walks what it already saw, so a schema that answers something pointing at itself
+ * ends instead of going round for ever.
+ */
+function held(value: unknown, seen: Set<object>): unknown {
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return value;
+    seen.add(value);
+    for (const item of value) held(item, seen);
+    return Object.freeze(value);
+  }
+  if (!isPlainObject(value)) return value;
+  const object = value as object;
+  if (seen.has(object)) return object;
+  seen.add(object);
+  for (const item of Object.values(object)) held(item, seen);
+  return Object.freeze(object);
 }
 
 /**
@@ -130,7 +161,7 @@ export async function loadConfig<S extends StandardSchemaV1>(options: {
   );
 
   return {
-    values: isPlainObject(values) ? Object.freeze(values) : values,
+    values: held(values, new Set()) as StandardSchemaV1.InferOutput<S>,
     explain: () => explanation,
   };
 }

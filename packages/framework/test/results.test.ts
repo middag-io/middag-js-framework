@@ -144,3 +144,63 @@ test("withCleanup answers a result that cannot be changed either", async () => {
   });
   expect(() => (result.errors as { code: string; message: string }[]).pop()).toThrow(TypeError);
 });
+
+test("an effect of a result is a copy of the one that was given, and cannot be rewritten", () => {
+  const given = { target: "invoice:7", change: "created" } as const;
+  const result = done({ id: 7 }, [given]);
+  const [effect] = result.effects;
+
+  expect(effect).toEqual({ target: "invoice:7", change: "created" });
+  expect(effect).not.toBe(given);
+  expect(() => {
+    (effect as { change: string }).change = "failed";
+  }).toThrow(TypeError);
+  expect(() => {
+    (effect as { target: string }).target = "invoice:9";
+  }).toThrow(TypeError);
+});
+
+test("what the caller does to its own effect afterwards never reaches the result", () => {
+  const given = { target: "invoice:7", change: "created" } as { target: string; change: string };
+  const result = done({ id: 7 }, [given as never]);
+
+  given.change = "failed";
+  given.target = "invoice:9";
+
+  expect(result.effects[0]).toEqual({ target: "invoice:7", change: "created" });
+});
+
+test("an error and a warning of a result cannot be rewritten either", async () => {
+  const refusal = refused(anError("too_late"));
+  expect(() => {
+    (refusal.errors[0] as { message: string }).message = "whatever the caller likes";
+  }).toThrow(TypeError);
+
+  const cleaned = await withCleanup(done({ id: 1 }), () => {
+    throw anError("cleanup_failed");
+  });
+  expect(() => {
+    (cleaned.errors[1] as { code: string }).code = "something_else";
+  }).toThrow(TypeError);
+});
+
+test("withCleanup holds the effects of a result a project built by hand", async () => {
+  const byHand = {
+    outcome: "done",
+    data: null,
+    effects: [{ target: "invoice:7", change: "created" }],
+    warnings: [{ code: "slow", message: "It took a while" }],
+    errors: [],
+  } as const;
+
+  const result = await withCleanup(byHand as never, () => {
+    throw anError("cleanup_failed");
+  });
+
+  expect(() => {
+    (result.effects[0] as { target: string }).target = "invoice:9";
+  }).toThrow(TypeError);
+  expect(() => {
+    (result.warnings[0] as { message: string }).message = "nothing of the sort";
+  }).toThrow(TypeError);
+});
