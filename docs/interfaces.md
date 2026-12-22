@@ -858,7 +858,13 @@ export interface Cache {
 }
 export interface RateLimiter {
   readonly exact: boolean;
-  take(key: string): Promise<{ allowed: boolean; retryAfterSeconds?: number }>;
+  take(
+    key: string,
+    // When the limiter itself fails, each route says what happens:
+    // "allow", the default, when the limit is a reinforcement;
+    // "refuse", when it is the main protection
+    options?: { whenBroken?: "allow" | "refuse" },
+  ): Promise<{ allowed: boolean; retryAfterSeconds?: number }>;
 }
 ```
 
@@ -1211,6 +1217,10 @@ export interface Identity {
   customerRef: string | null;
   // "web" for a session, "api" for a key
   origin: "web" | "api";
+  // Written in every answer of that closed route, the errors after
+  // the identification included. The session uses it to say which
+  // person and customer the answer is about
+  headers?: Readonly<Record<string, string>>;
 }
 // null: nobody was identified, and a closed route answers 401
 export type Authenticate = (request: Request, signal: AbortSignal) => Promise<Identity | null>;
