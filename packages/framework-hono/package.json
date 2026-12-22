@@ -1,0 +1,39 @@
+{
+  "name": "@middag-io/framework-hono",
+  "version": "0.0.0",
+  "description": "HTTP adapter of the MIDDAG Framework for TypeScript, over Hono.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/middag-io/middag-js-framework.git",
+    "directory": "packages/framework-hono"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@standard-schema/spec": "1.1.0"
+  },
+  "peerDependencies": {
+    "@middag-io/framework": "0.0.0",
+    "hono": "^4.13.0 || ^5.0.0"
+  },
+  "devDependencies": {
+    "@middag-io/framework": "0.0.0",
+    "hono": "5.0.3"
+  }
+}

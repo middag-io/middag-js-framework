@@ -1,0 +1,83 @@
+# AGENTS.md
+
+What this repository is, the commands, and the one table that the build holds.
+
+## What it is
+
+`middag-js-framework` is the MIDDAG Framework for TypeScript: an open-source base
+(Apache-2.0) for services, tools and screens. Two packages are published,
+`@middag-io/framework` and `@middag-io/framework-hono`, and they share one version.
+`examples/service` is a workspace and is never published.
+
+The design that was accepted is in `docs-middag-eng`, at
+`docs/explanation/framework/typescript.md`. `0.1.0` is built issue by issue under
+middag-io/middag-js-framework#1.
+
+## Decisions that hold for every change
+
+- The domain of an application imports only `@middag-io/framework`.
+- A dependency is a parameter. There is no container, no decorator and no discovery.
+- `@middag-io/framework` imports no web framework and no provider.
+- What is wrong fails closed: a missing setting, an undeclared route and an unknown module
+  are refused.
+- The public surface is what `exports` lists, and each entry is one file at the root of
+  `src/`.
+
+## Commands
+
+```bash
+npm ci
+npm run check      # build, typecheck, lint, format:check, test:coverage, check:packages
+npm test           # tsc -b && vitest run, in the projects node and workers
+```
+
+`npm run check` is what the CI runs, and in that order.
+
+## The direction of the imports
+
+`scripts/boundaries.mjs` reads every file of `packages/*/src` and `examples/*/src` with
+`ts.preProcessFile` and fails when an import that is not relative is outside this table. A
+relative import that leaves its own tree also fails.
+
+| Where                              | May import                                                        |
+| ---------------------------------- | ----------------------------------------------------------------- |
+| `packages/framework`               | `@logtape/logtape`, `@logtape/redaction`, `@standard-schema/spec` |
+| `packages/framework-hono`          | `@middag-io/framework`, `hono`, `@standard-schema/spec`           |
+| `examples/service/src/domain`      | `@middag-io/framework`                                            |
+| the rest of `examples/service/src` | the two packages, `hono`, `zod`, `@hono/node-server`              |
+
+A new row is a decision, not a fix: it widens what a project depends on.
+
+## Tests
+
+- `vitest.config.ts` has two projects, `node` and `workers`, which run the same files. A
+  file that ends in `.node.test.ts` runs only in `node`.
+- A test imports its package **by name**, so that `exports` is proved, and **from `src/`**,
+  so that the coverage counts what the tests run. A test of one package reads the `dist/` of
+  the other, so `npm test` runs `tsc -b` first.
+- Coverage is Istanbul, because V8 coverage does not work in the Workers runtime. The floor
+  is 90% over `packages/*/src`.
+
+## Versions
+
+- Pinned exactly: `typescript@6.0.3`. `typescript-eslint` 8 accepts only versions below 6.1,
+  and `.github/dependabot.yml` ignores TypeScript from 6.1.
+- Any other dependency: the newest stable version that is at least seven days old. Commit
+  the lock file.
+- `@cloudflare/vitest-plugin` is pinned exactly at `1.13.2`: it is the version that
+  middag-io/middag-js-framework#2 recorded the shape of `vitest.config.ts` as tried with.
+  It is the one exception to the rule of seven days, and it is written here so that the
+  next person does not take it for a slip.
+
+## Install scripts
+
+npm does not run the `postinstall` of a dependency until the repository names it. `esbuild`
+builds the binary that Vitest uses, and `workerd` is the Workers runtime itself: without
+the two, `npm test` has no runtime to run in. They are named in `allowScripts` of
+`package.json`, each with its exact version, so that `npm ci` on the CI approves exactly
+what was approved here and nothing else.
+
+When one of them changes version, the entry stops matching and npm warns. Read what
+changed, then `npm install-scripts approve <name>` and remove the old entry. Approving a
+package that is not one of these two is a decision, not a fix: a `postinstall` runs with
+the rights of whoever installs.
