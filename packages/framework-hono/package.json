@@ -33,7 +33,7 @@
     "hono": "^4.13.0 || ^5.0.0"
   },
   "devDependencies": {
-    "@middag-io/framework": "0.0.0",
+    "@middag-io/framework": "*",
     "hono": "5.0.3"
   }
 }
