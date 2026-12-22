@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "middag-example-service",
+  "main": "src/worker.ts",
+  // The date the tests run with. Before 2026-11-17, Workers does not tell a request that
+  // its caller left, and the signal of a GET would never stop.
+  "compatibility_date": "2026-12-01",
+  // The example is never deployed: no route, no account, and no workers.dev address.
+  "workers_dev": false,
+}
