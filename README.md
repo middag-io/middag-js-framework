@@ -93,15 +93,15 @@ It has no container, no decorator, no Model and no command that writes code for 
 
 ## Packages
 
-| Package                                                  | Holds                                                                                                                            | State              |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| [`@middag-io/framework`](./packages/framework)           | Errors, configuration, log, modules and events, every interface, and its tests in `/testing`. Later: HTTP client, mail and texts | Being built, 0.1.0 |
-| [`@middag-io/framework-hono`](./packages/framework-hono) | The HTTP adapter: closed routes, one envelope, a request id. Later: session and sign-in                                          | Being built, 0.1.0 |
-| `@middag-io/framework-sql`                               | Postgres and D1: client, migrations, customers. Later: repeats, calls that charge, jobs                                          | Specified, 0.2.0   |
-| `@middag-io/framework-cloudflare`                        | Queue, files, cache, schedule and rate limit on Cloudflare                                                                       | Designed           |
-| `@middag-io/framework-node`                              | The same on Node.js, and the server that stops without losing work                                                               | Designed           |
-| `@middag-io/framework-cli`                               | Plan, confirmation, result and exit codes of a command                                                                           | Designed           |
-| `@middag-io/framework-client`                            | The call from the browser                                                                                                        | Designed           |
+| Package                                                  | Holds                                                                                                                                            | State              |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ |
+| [`@middag-io/framework`](./packages/framework)           | Errors, configuration, log, modules and events, every interface, and its tests in `/testing`. Later: HTTP client, mail, signed notices and texts | Being built, 0.1.0 |
+| [`@middag-io/framework-hono`](./packages/framework-hono) | The HTTP adapter: closed routes, one envelope, a request id. Later: session and sign-in                                                          | Being built, 0.1.0 |
+| `@middag-io/framework-sql`                               | Postgres and D1: client, migrations, customers. Later: repeats, calls that charge, jobs                                                          | Specified, 0.2.0   |
+| `@middag-io/framework-cloudflare`                        | Queue, files, cache, schedule and rate limit on Cloudflare                                                                                       | Designed           |
+| `@middag-io/framework-node`                              | The same on Node.js, and the server that stops without losing work                                                                               | Designed           |
+| `@middag-io/framework-cli`                               | Plan, confirmation, result and exit codes of a command                                                                                           | Designed           |
+| `@middag-io/framework-client`                            | The call from the browser                                                                                                                        | Designed           |
 
 They will share one version, so a project never has to find out which ones work together.
 
@@ -137,20 +137,21 @@ answers. It is never published.
 
 A step is done when its proof passes, and not when the code is written.
 
-| Step                                                                          | Delivers                                              | Proof                                                                                                         | Needs          |
-| ----------------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------- |
-| **Base**, [0.1.0](https://github.com/middag-io/middag-js-framework/issues/1)  | `framework`, `framework-hono`, the example            | The same answers in Workers and in Node.js, from the installed packages                                       | nothing        |
-| **Data**, [0.2.0](https://github.com/middag-io/middag-js-framework/issues/12) | `framework-sql`                                       | With two customers, the tests fail when the filter is taken out; on Postgres, a query around it reads nothing | Base           |
-| **Repeats and jobs**                                                          | Keys, calls that charge, jobs, the recovery of a copy | A payment repeated, with the process killed at each step, has one effect, one charge and one job              | Data           |
-| **Other systems**                                                             | HTTP client, mail by SMTP, signed notices, texts      | An address inside the network is refused, also after a redirect                                               | Base           |
-| **People**                                                                    | Session, sign-in by OpenID, `framework-client`        | A sign-in, a refused origin and an old page, in a real browser                                                | Data           |
-| **Cloudflare**                                                                | `framework-cloudflare`                                | The tests of each interface pass in the Workers runtime                                                       | Base; the jobs |
-| **Node.js**                                                                   | `framework-node`                                      | The same tests, and a process stopped in the middle loses no job                                              | Base; the jobs |
-| **Tools**                                                                     | `framework-cli`                                       | One command gives the same result with a terminal and without one                                             | Base           |
+| Step                                                                            | Delivers                                              | Proof                                                                                                         | Needs          |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------- |
+| **Base**, [0.1.0](https://github.com/middag-io/middag-js-framework/issues/1)    | `framework`, `framework-hono`, the example            | The same answers in Workers and in Node.js, from the installed packages                                       | nothing        |
+| **Data**, [0.2.0](https://github.com/middag-io/middag-js-framework/issues/12)   | `framework-sql`                                       | With two customers, the tests fail when the filter is taken out; on Postgres, a query around it reads nothing | Base           |
+| **Repeats and jobs**                                                            | Keys, calls that charge, jobs, the recovery of a copy | A payment repeated, with the process killed at each step, has one effect, one charge and one job              | Data           |
+| **[Other systems](https://github.com/middag-io/middag-js-framework/issues/28)** | HTTP client, mail by SMTP, signed notices, texts      | An address inside the network is refused, also after a redirect                                               | Base           |
+| **People**                                                                      | Session, sign-in by OpenID, `framework-client`        | A sign-in, a refused origin and an old page, in a real browser                                                | Data           |
+| **Cloudflare**                                                                  | `framework-cloudflare`                                | The tests of each interface pass in the Workers runtime                                                       | Base; the jobs |
+| **Node.js**                                                                     | `framework-node`                                      | The same tests, and a process stopped in the middle loses no job                                              | Base; the jobs |
+| **Tools**                                                                       | `framework-cli`                                       | One command gives the same result with a terminal and without one                                             | Base           |
 
-Steps that need the same thing do not wait for each other. Only the first two have issues
-today. **Not proved yet:** Postgres from a Worker through a real Hyperdrive. The adapter does
-not leave before that proof.
+Steps that need the same thing do not wait for each other. The first two and
+**Other systems** have issues today. Postgres from a Worker was tried through a real Hyperdrive
+with a small program, on 2026-12-22, and the packages repeat that proof before `0.2.0` leaves:
+see [Providers](./docs/providers.md#databases).
 
 ## Commands
 
