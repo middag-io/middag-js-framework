@@ -3,7 +3,15 @@ import { createApplication } from "../src/application.js";
 import type { Module } from "../src/application.js";
 import { isAppError } from "../src/errors.js";
 import type { AppError } from "../src/errors.js";
+import { createContext } from "../src/context.js";
+import type { Context } from "../src/context.js";
 import { defineEvent, on } from "../src/events.js";
+import type { Events } from "../src/events.js";
+import { memoryLogger } from "../src/testing.js";
+
+function aContext(): Context {
+  return createContext({ requestId: "req_1", origin: "job", log: memoryLogger() });
+}
 
 const started = defineEvent<null>("started");
 
@@ -190,4 +198,88 @@ test("the lists that were given are copied, and are left as they were", () => {
   routes.push("GET /later");
   expect(application.modules[0]?.routes).toEqual(["GET /invoices"]);
   expect(application.routes).toEqual(["GET /invoices"]);
+});
+
+test("a module that has to emit is given the events of the application it joins", async () => {
+  // Without this, a project makes the application, then reaches back into a module it had
+  // already made, with a `let` that lies about when it was filled in.
+  const seen: string[] = [];
+  const noteCreated = defineEvent<{ noteId: string }>("note_created");
+
+  const notes = (events: Events): Module => ({
+    name: "notes",
+    listeners: [],
+    // What a route would call. It runs after the application exists, never before.
+    health: [
+      {
+        name: "emits",
+        run: async () => {
+          await events.emit(noteCreated, { noteId: "note_1" }, aContext());
+          return "passed";
+        },
+      },
+    ],
+  });
+
+  const activity: Module = {
+    name: "activity",
+    listeners: [on(noteCreated, async ({ noteId }) => void seen.push(noteId))],
+  };
+
+  const application = createApplication({ modules: [notes, activity] });
+  await application.health(new AbortController().signal);
+
+  expect(seen).toEqual(["note_1"]);
+  expect(namesOf(application.modules)).toEqual(["notes", "activity"]);
+});
+
+test("the events a module is given are the events of that application, and of no other", async () => {
+  const noteCreated = defineEvent<{ noteId: string }>("note_created");
+  const seen: string[] = [];
+  const emitter = (where: string) => (events: Events) => ({
+    name: "notes",
+    health: [
+      {
+        name: "emits",
+        run: async (): Promise<"passed"> => {
+          await events.emit(noteCreated, { noteId: where }, aContext());
+          return "passed";
+        },
+      },
+    ],
+  });
+  const hearing = (where: string): Module => ({
+    name: "activity",
+    listeners: [on(noteCreated, async () => void seen.push(where))],
+  });
+
+  const first = createApplication({ modules: [emitter("first"), hearing("first")] });
+  const second = createApplication({ modules: [emitter("second"), hearing("second")] });
+
+  await first.health(new AbortController().signal);
+  expect(seen).toEqual(["first"]);
+  await second.health(new AbortController().signal);
+  expect(seen).toEqual(["first", "second"]);
+});
+
+test("a module given as a function is refused by the same rules as any other", () => {
+  const error = refusedBy(() =>
+    createApplication({ modules: [() => ({ name: "Not Snake Case" })] }),
+  );
+  expect(error.code).toBe("module_name_invalid");
+});
+
+test("a listener added by a module given as a function is heard", async () => {
+  const seen: string[] = [];
+  const noteCreated = defineEvent<null>("note_created");
+  const application = createApplication({
+    modules: [
+      () => ({
+        name: "activity",
+        listeners: [on(noteCreated, async () => void seen.push("heard"))],
+      }),
+    ],
+  });
+  await application.events.emit(noteCreated, null, aContext());
+  expect(seen).toEqual(["heard"]);
 });

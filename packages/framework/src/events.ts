@@ -46,14 +46,27 @@ export interface Events {
  */
 const inFlight = new WeakMap<Context, readonly string[]>();
 
-/** Builds the events of an application from the listeners of its modules, in order. */
+/**
+ * Builds the events of an application from the listeners of its modules, in order.
+ *
+ * The list is read the first time something is emitted, and not here, so that an
+ * application can hand these events to a module that it is still making. Nothing is
+ * emitted while an application is being built.
+ */
 export function eventsOf(listeners: readonly Listener[]): Events {
-  const byEvent = new Map<string, Listener[]>();
-  for (const listener of listeners) {
-    const already = byEvent.get(listener.event);
-    if (already === undefined) byEvent.set(listener.event, [listener]);
-    else already.push(listener);
-  }
+  let byEvent: Map<string, Listener[]> | null = null;
+
+  const listening = (name: string): readonly Listener[] => {
+    if (byEvent === null) {
+      byEvent = new Map<string, Listener[]>();
+      for (const listener of listeners) {
+        const already = byEvent.get(listener.event);
+        if (already === undefined) byEvent.set(listener.event, [listener]);
+        else already.push(listener);
+      }
+    }
+    return byEvent.get(name) ?? [];
+  };
 
   return Object.freeze({
     emit: async <P>(event: EventType<P>, payload: P, context: Context): Promise<void> => {
@@ -68,7 +81,7 @@ export function eventsOf(listeners: readonly Listener[]): Events {
 
       inFlight.set(context, [...chain, event.name]);
       try {
-        for (const listener of byEvent.get(event.name) ?? []) {
+        for (const listener of listening(event.name)) {
           await listener.run(payload, context);
         }
       } finally {
