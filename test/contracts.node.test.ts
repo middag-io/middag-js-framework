@@ -72,6 +72,17 @@ test("a type with parameters of its own is listed by name, never passed over", (
   expect(result.findings).toEqual([]);
 });
 
+test("a function with parameters of its own is listed by name, not counted as checked", () => {
+  // Measured on `createApplication` of this repository, and kept here as a pair: the same
+  // narrowing of a parameter is found on a plain function and missed on a generic one,
+  // because TypeScript relates two generic signatures by unifying their parameters. The
+  // honest answer is the name on the list, not a check that reports nothing and looks like
+  // a pass.
+  const result = compare("a-generic-function");
+  expect(result.unreadable.map((one) => one.name).sort()).toEqual(["Mod", "make"]);
+  expect(result.findings.map((finding) => finding.name)).toEqual(["plain"]);
+});
+
 test("a comparator that found nothing would fail every one of the cases above", () => {
   // Each case asserts something was found, so a comparator that answers nothing has to
   // fail each one. Without this, a change that quietly stopped the comparison from
@@ -111,6 +122,7 @@ test("every pair in the folder is a case this file knows", () => {
     ...QUIET,
     "type-removed",
     "a-generic-type",
+    "a-generic-function",
   ].sort();
   expect(folders).toEqual(known);
 });

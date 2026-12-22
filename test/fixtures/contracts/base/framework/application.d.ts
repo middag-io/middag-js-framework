@@ -22,8 +22,14 @@ export interface Application<Routes = unknown> {
         checks: Readonly<Record<string, HealthStatus>>;
     }>;
 }
-/** Puts the modules in order, refuses a list that does not fit, and answers what to run. */
+/**
+ * Puts the modules in order, refuses a list that does not fit, and answers what to run.
+ *
+ * A module that has to **emit** an event, and not only listen to one, is given as a
+ * function of the events of the application it is joining. Without that, a project would
+ * have to make the application, then reach back into a module it had already made.
+ */
 export declare function createApplication<Routes = never>(options: {
-    modules: readonly Module<Routes>[];
+    modules: readonly (Module<Routes> | ((events: Events) => Module<Routes>))[];
 }): Application<Routes>;
 //# sourceMappingURL=application.d.ts.map
