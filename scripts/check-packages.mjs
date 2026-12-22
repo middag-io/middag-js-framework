@@ -2,6 +2,8 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { checkPack } from "./check-pack.mjs";
+import { pack } from "./pack.mjs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -223,6 +225,26 @@ if (calledDirectly) {
 
   process.stdout.write("\n== the packed files, in an empty folder ==\n");
   if (!checkPacked()) failed = true;
+
+  // What `scripts/pack.mjs` would send to a registry, read from the tarballs themselves.
+  process.stdout.write("\n== what the release would publish ==\n");
+  const packedAt = mkdtempSync(join(tmpdir(), "release-"));
+  // The version of the next release, which is what the packed files would carry. The root
+  // of the workspace has none of its own.
+  const released = JSON.parse(readFileSync(join(root, ".release-please-manifest.json"), "utf8"));
+  const version = released["."];
+  pack(root, version, packedAt);
+  const findings = checkPack(packedAt);
+  for (const finding of findings) {
+    const about = finding.about === undefined ? "" : `${finding.about}: `;
+    process.stderr.write(`${finding.package}: ${about}${finding.reason}\n`);
+  }
+  if (findings.length > 0) {
+    process.stderr.write(`${findings.length} finding(s) in the packed files.\n`);
+    failed = true;
+  } else {
+    process.stdout.write(`the packed files of ${version} may be published\n`);
+  }
 
   if (failed) process.exit(1);
   process.stdout.write("\npackages ready to publish\n");
