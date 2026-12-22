@@ -177,3 +177,51 @@ test("fields that are not paths are refused", () => {
       }),
   ).toThrow(TypeError);
 });
+
+test("a structured clone of an error carries no cause", () => {
+  // `JSON.stringify` is not the only way out of a process. On Workers, `postMessage` and
+  // the RPC of a Durable Object go through the structured clone, which reads the cause of
+  // an error whatever its enumerability, and `toJSON` never runs.
+  const error = new Source({
+    kind: "dependency_failed",
+    code: "provider_failed",
+    message: "The provider did not answer",
+    fields: ["contact.email"],
+    retryAfterSeconds: 30,
+    cause: { body: "SECRET-1", headers: { authorization: "Bearer SECRET-1" } },
+  });
+
+  const clone = structuredClone(error);
+
+  expect(shownWhole(clone)).not.toContain("SECRET-1");
+  expect(clone.cause).toBeUndefined();
+  // What the clone does carry: the message, which is safe to show, and the stack, which
+  // no runtime lets us hold back. Everything else is dropped by the clone itself.
+  expect(clone.message).toBe("The provider did not answer");
+  // What else a clone keeps is of the runtime: Node.js drops the other own properties and
+  // the Workers runtime keeps them. Either way they are the fields `toJSON` shows, and the
+  // line above is the one that matters.
+  const kept = (clone as unknown as { code?: unknown }).code;
+  expect(kept === undefined || kept === "provider_failed").toBe(true);
+});
+
+test("the cause is still there for the log", () => {
+  const cause = new Error("SECRET-1");
+  const error = new Source({ kind: "internal", code: "boom", message: "Boom", cause });
+  expect(error.cause).toBe(cause);
+  // And it is not an own property, which is what keeps it out of a clone.
+  expect(Object.getOwnPropertyNames(error)).not.toContain("cause");
+});
+
+/** Everything a cloned error could be read through, as one text. */
+function shownWhole(value: unknown): string {
+  const error = value as { message?: string; stack?: string; cause?: unknown };
+  return [
+    JSON.stringify(value) ?? "",
+    String(value),
+    error.message ?? "",
+    error.stack ?? "",
+    JSON.stringify(error.cause) ?? "",
+    JSON.stringify(Object.entries(value as object)),
+  ].join(" | ");
+}
