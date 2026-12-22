@@ -179,6 +179,19 @@ const application = createApplication({
 });
 ```
 
+A module that has to **emit** an event, and not only listen to one, is given as a function
+of the events of the application it is joining — `(events) => Module` — because the events
+come from the application and the application is made of the modules:
+
+```ts
+const notes =
+  ({ store }: { store: Notes }) =>
+  (events: Events) => ({
+    name: "notes",
+    routes: [/* a route that calls events.emit(invoicePaid, …, context) */],
+  });
+```
+
 `createApplication` puts the modules in order — each after the ones it requires, and
 otherwise where the list put it — and refuses a list that does not fit before anything runs:
 a name that is not `snake_case` (`module_name_invalid`), a repeated name (`module_repeated`),

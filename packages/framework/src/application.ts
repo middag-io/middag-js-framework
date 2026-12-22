@@ -141,11 +141,20 @@ function kept<Routes>(one: Module<Routes>): Module<Routes> {
   return Object.freeze(copy);
 }
 
-/** Puts the modules in order, refuses a list that does not fit, and answers what to run. */
+/**
+ * Puts the modules in order, refuses a list that does not fit, and answers what to run.
+ *
+ * A module that has to **emit** an event, and not only listen to one, is given as a
+ * function of the events of the application it is joining. Without that, a project would
+ * have to make the application, then reach back into a module it had already made.
+ */
 export function createApplication<Routes = never>(options: {
-  modules: readonly Module<Routes>[];
+  modules: readonly (Module<Routes> | ((events: Events) => Module<Routes>))[];
 }): Application<Routes> {
-  const given = options.modules;
+  // Filled once the modules are in order, and read the first time something is emitted.
+  const listening: Listener[] = [];
+  const events = eventsOf(listening);
+  const given = options.modules.map((one) => (typeof one === "function" ? one(events) : one));
   namesAreValid(given);
   namesAreUnique(given);
   requirementsAreThere(given);
@@ -153,13 +162,13 @@ export function createApplication<Routes = never>(options: {
 
   const modules = inOrder(given);
   const routes = modules.flatMap((one) => [...(one.routes ?? [])]);
-  const listeners = modules.flatMap((one) => [...(one.listeners ?? [])]);
   const checks = modules.flatMap((one) => [...(one.health ?? [])]);
+  listening.push(...modules.flatMap((one) => [...(one.listeners ?? [])]));
 
   return Object.freeze({
     modules: Object.freeze(modules.map(kept)),
     routes: Object.freeze(routes),
-    events: eventsOf(listeners),
+    events,
     health: (signal: AbortSignal) => runHealth(checks, signal),
   });
 }
