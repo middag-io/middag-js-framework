@@ -7,6 +7,12 @@
  * other way round: there the job gives the address, so a missing one is the workflow
  * out of step with the tests, and the run fails.
  *
+ * **Which run, though.** Not every job runs the whole suite: the one that tries the
+ * older Hono runs `packages/framework-hono` alone, and has no database because it
+ * needs none. So the failure belongs to the file that needs the address and not to the
+ * setup of the run, which cannot know what was asked of it. `verdictOn` is what each
+ * such file asks, and `tellWhatIsMissing` only says what will not run.
+ *
  * A front that adds a database of its own adds a row to `NEEDS` and reads the flag it
  * names. Nothing else changes.
  */
@@ -39,33 +45,37 @@ export function missing(needs: readonly Needs[] = NEEDS): readonly Needs[] {
   return needs.filter((one) => addressOf(one.variable) === undefined);
 }
 
-/**
- * What to do about what is missing: in CI, the words to fail with; elsewhere, the
- * words to say. Nothing missing is nothing either way.
- */
-export function noticeOf(
-  gone: readonly Needs[],
-  inCI: boolean,
-): { readonly fail: string } | { readonly say: string } | undefined {
+/** What is missing, said by the name of each file that will not run. */
+export function noticeOf(gone: readonly Needs[]): string | undefined {
   if (gone.length === 0) return undefined;
   const named = gone.map((one) => one.variable).join(", ");
-  if (inCI) {
-    return {
-      fail:
-        `${named} is not set. In CI the databases of the job give the addresses, so this ` +
-        "is the workflow out of step with the tests, never a reason to skip them.",
-    };
-  }
   const files = gone.flatMap((one) => one.files);
-  return { say: `no ${named}, so these are skipped: ${files.join(", ")}` };
+  return `no ${named}, so these are skipped: ${files.join(", ")}`;
 }
 
-/** Says it or throws it, once, before the tests run. */
+/** Says what will not run, once, before the tests. Says nothing in CI, where it fails. */
 export function tellWhatIsMissing(needs: readonly Needs[] = NEEDS): void {
-  const notice = noticeOf(missing(needs), process.env["CI"] === "true");
+  const notice = noticeOf(missing(needs));
   if (notice === undefined) return;
-  if ("fail" in notice) throw new Error(notice.fail);
-  process.stdout.write(`\n${notice.say}\n`);
+  process.stdout.write(`\n${notice}\n`);
+}
+
+/**
+ * What a file that needs an address does when it is not there: skip it, or, in CI,
+ * fail. It is asked by the file itself, because only the file knows it was collected:
+ * a job that runs another package and has no database is not a job that is wrong.
+ */
+export function verdictOn(hasAddress: boolean, inCI: boolean): "run" | "skip" | "fail" {
+  if (hasAddress) return "run";
+  return inCI ? "fail" : "skip";
+}
+
+/** Why a run in CI with no address is a failure, for the file that says it. */
+export function whyItFailed(variable: string): string {
+  return (
+    `${variable} is not set. In CI the database of the job gives the address, so this ` +
+    "is the workflow out of step with the tests, never a reason to skip them."
+  );
 }
 
 /**
@@ -73,5 +83,9 @@ export function tellWhatIsMissing(needs: readonly Needs[] = NEEDS): void {
  * there. `process.env` of the host is not read inside a Worker.
  */
 export function saidToTheWorker(needs: readonly Needs[] = NEEDS): Record<string, boolean> {
-  return Object.fromEntries(needs.map((one) => [one.says, addressOf(one.variable) !== undefined]));
+  return {
+    ...Object.fromEntries(needs.map((one) => [one.says, addressOf(one.variable) !== undefined])),
+    // Whether this is CI, which decides between skipping a file and failing on it.
+    IN_CI: process.env["CI"] === "true",
+  };
 }

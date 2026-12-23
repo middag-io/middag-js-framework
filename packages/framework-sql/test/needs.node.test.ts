@@ -10,6 +10,8 @@ import {
   noticeOf,
   saidToTheWorker,
   tellWhatIsMissing,
+  verdictOn,
+  whyItFailed,
 } from "./support/needs.js";
 import type { Needs } from "./support/needs.js";
 
@@ -48,34 +50,40 @@ test("only the rows whose address is gone are missing", () => {
   expect(missing([POSTGRES, OTHER])).toEqual([OTHER]);
 });
 
-test("outside CI, what is missing is said by the name of each file", () => {
-  const notice = noticeOf([POSTGRES, OTHER], false);
-  expect(notice).toEqual({
-    say:
-      "no TEST_SOMETHING_URL, TEST_OTHER_URL, so these are skipped: " +
+test("what is missing is said by the name of each file", () => {
+  expect(noticeOf([POSTGRES, OTHER])).toBe(
+    "no TEST_SOMETHING_URL, TEST_OTHER_URL, so these are skipped: " +
       "packages/framework-sql/test/one.workers.test.ts, packages/framework-sql/test/two.node.test.ts",
-  });
+  );
 });
 
-test("in CI, what is missing is a failure and names the variable", () => {
-  const notice = noticeOf([OTHER], true);
-  expect(notice).toBeDefined();
-  expect(notice).toHaveProperty("fail");
-  expect((notice as { fail: string }).fail).toContain("TEST_OTHER_URL");
+test("nothing missing is nothing to say", () => {
+  expect(noticeOf([])).toBeUndefined();
 });
 
-test("nothing missing is nothing to say, in CI and out of it", () => {
-  expect(noticeOf([], true)).toBeUndefined();
-  expect(noticeOf([], false)).toBeUndefined();
+test("a file with no address skips, and in CI it fails", () => {
+  expect(verdictOn(true, false)).toBe("run");
+  expect(verdictOn(true, true)).toBe("run");
+  expect(verdictOn(false, false)).toBe("skip");
+  expect(verdictOn(false, true)).toBe("fail");
+});
+
+test("the reason a run in CI failed names the variable", () => {
+  expect(whyItFailed("TEST_OTHER_URL")).toContain("TEST_OTHER_URL");
+  expect(whyItFailed("TEST_OTHER_URL")).toContain("never a reason to skip");
 });
 
 test("the Workers runtime is told one flag for each row", () => {
   process.env[POSTGRES.variable] = "postgres://one@127.0.0.1:5432/two";
   delete process.env[OTHER.variable];
-  expect(saidToTheWorker([POSTGRES, OTHER])).toEqual({ HAS_SOMETHING: true, HAS_OTHER: false });
+  expect(saidToTheWorker([POSTGRES, OTHER])).toEqual({
+    HAS_SOMETHING: true,
+    HAS_OTHER: false,
+    IN_CI: process.env["CI"] === "true",
+  });
 });
 
-test("what is missing is said out loud, and in CI it is thrown", () => {
+test("what is missing is said out loud, once, and nothing is said when it is there", () => {
   delete process.env[OTHER.variable];
   const said: string[] = [];
   const wrote = process.stdout.write.bind(process.stdout);
@@ -83,14 +91,9 @@ test("what is missing is said out loud, and in CI it is thrown", () => {
     said.push(text);
     return true;
   }) as typeof process.stdout.write;
-  const inCI = process.env["CI"];
   try {
-    delete process.env["CI"];
     tellWhatIsMissing([OTHER]);
     expect(said.join("")).toContain("packages/framework-sql/test/two.node.test.ts");
-
-    process.env["CI"] = "true";
-    expect(() => tellWhatIsMissing([OTHER])).toThrow(/TEST_OTHER_URL/);
 
     said.length = 0;
     process.env[OTHER.variable] = "postgres://one@127.0.0.1:5432/two";
@@ -98,7 +101,5 @@ test("what is missing is said out loud, and in CI it is thrown", () => {
     expect(said).toEqual([]);
   } finally {
     process.stdout.write = wrote;
-    if (inCI === undefined) delete process.env["CI"];
-    else process.env["CI"] = inCI;
   }
 });

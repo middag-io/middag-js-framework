@@ -20,6 +20,7 @@
 import { env } from "cloudflare:test";
 import { Client } from "pg";
 import { beforeEach, describe, expect, test } from "vitest";
+import { verdictOn, whyItFailed } from "./support/needs.js";
 import { CONTROL } from "./support/where.js";
 import type { Fault } from "./support/proxy.js";
 import type { Finding } from "./support/session.js";
@@ -34,8 +35,9 @@ const { CloudflareSocket } = (await import("pg-cloudflare")) as unknown as {
 
 const bindings = env as unknown as Record<string, { connectionString: string }>;
 
-// `process.env` of the host is not read inside a Worker, so the config says it.
-const hasDatabase = (env as unknown as { HAS_DATABASE?: boolean }).HAS_DATABASE === true;
+// `process.env` of the host is not read inside a Worker, so the config says both.
+const said = env as unknown as { HAS_DATABASE?: boolean; IN_CI?: boolean };
+const verdict = verdictOn(said.HAS_DATABASE === true, said.IN_CI === true);
 
 interface Seen {
   readonly statements: readonly Sent[];
@@ -89,7 +91,18 @@ async function ask(binding: string, statement: string): Promise<Answered> {
 
 // `middag-io/middag-js-framework#13`: the suite runs on a real Postgres and never on a
 // double. With no address, this file is skipped by name.
-describe.skipIf(!hasDatabase)("the harness, through a Hyperdrive binding", () => {
+// The job of CI gives the address, so a run there with none is the workflow out of step
+// with the tests. It is asked here, and not where the proxy is started, because a job
+// that runs another package alone has no database and is not wrong.
+test("in CI there is a database to run against", () => {
+  expect(verdict === "fail" ? whyItFailed("TEST_POSTGRES_URL") : "there is one").toBe(
+    "there is one",
+  );
+});
+
+// Skipped and not failed when there is no database: the line above is the one that
+// says whether that was allowed, and one failure is easier to read than seven.
+describe.skipIf(verdict !== "run")("the harness, through a Hyperdrive binding", () => {
   beforeEach(async () => {
     await forget();
   });
