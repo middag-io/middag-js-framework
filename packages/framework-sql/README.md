@@ -25,6 +25,117 @@ refuses what the filter misses.
 
 For a new service with several customers, Postgres.
 
+## The second barrier, on Postgres
+
+The filter protects the queries that go through it. A mistake in the filter, or a query
+written around it, would still read everybody. On Postgres the database refuses as well:
+each table of a customer has a policy that compares the customer of the row with the one
+set for the transaction.
+
+Every transaction sets it, in the same trip that carries the limits of time, and it ends
+with the transaction. A connection handed back to the pool carries no customer to whoever
+has it next.
+
+```sql
+create table invoice (customer_ref text not null, id text not null,
+  primary key (customer_ref, id), total int not null);
+select framework_protect('invoice');
+```
+
+`framework_protect` turns row-level security on and **forces** it, gives the user of the
+service what it needs on the table and on the sequences that belong to it, and writes the
+policy. Forcing it is not a detail: without `force`, the owner of a table reads past its own
+policies, and in a small service the owner is often who connects.
+
+`framework_share('currency')` is the other one, for a table that belongs to no customer.
+
+### A key between two customers' tables carries the customer
+
+This is the one that looks like zeal and is not.
+
+**Postgres does not apply the policy when it checks a foreign key.** Measured on Postgres 17,
+with a user bound to customer A, row-level security on and forced, and a key that names only
+the id:
+
+```
+invoices_a_can_see | 0          -- A sees no invoice of B
+INSERT 0 1                      -- and still points a receipt at one
+```
+
+A reads nothing of B and still writes a row that refers to a row of B. Then B deletes its own
+invoice, which is an ordinary thing for B to do:
+
+```
+r-of-a|A|i-of-b        -- the receipt of A
+DELETE 1               -- B deletes its invoice
+A's receipts now: 0    -- the receipt of A is gone
+```
+
+**That is not a leak, it is one customer deleting another's rows.** A never saw anything,
+never did anything, and lost the row, and nothing anywhere records that it happened.
+
+So the key carries `customer_ref` on both sides, and then the database refuses what is wrong:
+
+```sql
+create table invoice (customer_ref text not null, id text not null,
+  primary key (customer_ref, id));
+
+create table receipt (customer_ref text not null, id text not null, invoice_id text,
+  primary key (customer_ref, id),
+  foreign key (customer_ref, invoice_id)
+    references invoice (customer_ref, id) on delete set null (invoice_id));
+```
+
+`on delete set null (invoice_id)` **names the column, and only that one.** Measured on
+Postgres 17, with the invoice deleted:
+
+```
+A|r-1|(null)          -- with the name:    the customer stays, the key is emptied
+(null)|r-1|(null)     -- without the name: the customer goes too
+```
+
+Written without the names, `set null` empties every column of the key, `customer_ref` with
+it. The row survives with no customer, and a row with no customer is shown to nobody: the
+policy compares it against the customer of the transaction, and a comparison with `null` is
+never true. The row is still there, holding whatever it held, and out of everybody's reach.
+
+### What stops the start
+
+A store reads the catalogue once when it opens, and refuses to start rather than run over a
+database where the barrier is not there. Each of these is born in a migration that looked
+harmless, and none of them shows up in a test that reads its own customer's rows.
+
+| Found                                                                                         | Code                         |
+| --------------------------------------------------------------------------------------------- | ---------------------------- |
+| The user is a superuser, has `BYPASSRLS`, or owns a table that does not force the policies    | `database_user_unsafe`       |
+| A table the user can read, outside `withoutCustomer`, with row-level security off             | `table_unprotected`          |
+| A permissive policy this framework did not write, or one of ours whose expression is not ours | `policy_unknown`             |
+| A key between two tables of customers that does not compare `customer_ref` on both sides      | `reference_without_customer` |
+| A `security definer` function the user can run that is not in `definerFunctions`              | `function_unprotected`       |
+| A table of `withoutCustomer` that has a `customer_ref` column                                 | `table_unprotected`          |
+| A view that is not `security_invoker`, or a materialized view outside `withoutCustomer`       | `table_unprotected`          |
+
+Permissive policies **add up**, so one more opens the table whatever the first one says: a
+policy of another name beside ours is the end of the barrier for that table, and not a detail.
+
+A policy of ours with no `with check` is refused too. It reads with the rule and writes
+without it: the rows it shows belong to this customer, and an insert may still write a row of
+another.
+
+**What belongs to an extension is not checked**, and its names go to the log.
+`pg_stat_statements`, which many managed databases bring without being asked, puts two views
+in `public` that read as whoever created them; checked like the rest, they would stop every
+such database from starting.
+
+```ts
+const store = await openPostgres({
+  timeoutMs: 2_000,
+  withoutCustomer: ["public.currency"],
+  // Functions that run as their owner, which somebody read and accepted.
+  definerFunctions: ["public.audit_trail"],
+});
+```
+
 ## The difference between the two, in the type
 
 D1 has no open transaction: what is all or nothing goes in one `batch()`. So `transaction()`
