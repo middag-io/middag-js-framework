@@ -43,6 +43,7 @@
     "database_permission_denied",
     "database_timeout",
     "database_unavailable",
+    "database_user_unsafe",
     "event_circular",
     "event_while_building",
     "forbidden",
