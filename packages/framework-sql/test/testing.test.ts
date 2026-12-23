@@ -18,12 +18,15 @@ test("the entry answers by its name, and is the same thing", () => {
   // nought and nobody would know which of its lines is never run; from the source alone,
   // a name missing from `exports` would be found by whoever installed the package.
   expect(Object.keys(published).sort()).toEqual([
+    "WITHOUT_CUSTOMER",
     "allHeld",
     "checked",
     "looking",
     "notHere",
+    "theFilterByCustomer",
     "theSecondBarrier",
     "whatFailed",
+    "withoutTheFilter",
   ]);
   expect(published.allHeld([published.checked("one", true, "it did")])).toBe(true);
   expect(allHeld([checked("one", true, "it did")])).toBe(true);

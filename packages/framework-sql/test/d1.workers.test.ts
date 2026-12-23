@@ -13,7 +13,10 @@ import type { AppError } from "@middag-io/framework";
 import type { Generated } from "@middag-io/framework-sql";
 import type { Kysely } from "kysely";
 import { openD1 } from "../src/d1.js";
+import { everyCustomer } from "./support/anybody.js";
 import type { D1Binding, D1Prepared } from "../src/d1.js";
+import type { Database } from "../src/client.js";
+import type { HealthCheck } from "@middag-io/framework";
 
 interface Tables {
   orders: { id: Generated<number>; amount: number; tag: string | null; customer: string };
@@ -30,8 +33,15 @@ const d1 = (env as unknown as { D1: D1Database }).D1;
  */
 const binding: D1Binding = d1;
 
-function opened(database: D1Binding = binding, timeoutMs = 2000) {
-  return openD1<Tables>({ database, timeoutMs });
+function opened(
+  database: D1Binding = binding,
+  timeoutMs = 2000,
+): {
+  database: Database<Tables>;
+  health: readonly HealthCheck[];
+} {
+  const store = openD1<Tables>({ database, timeoutMs });
+  return { database: everyCustomer(store), health: store.health };
 }
 
 beforeEach(async () => {
@@ -329,8 +339,8 @@ test("but the same query compiles, and run() sends it", async () => {
 
 test("the check of health asks the database and passes", async () => {
   const { health } = opened();
-  expect(health.name).toBe("database");
-  expect(await health.run(AbortSignal.timeout(2000))).toBe("passed");
+  expect(health.map((one) => one.name)).toEqual(["database"]);
+  expect(await health[0]?.run(AbortSignal.timeout(2000))).toBe("passed");
 });
 
 test("the step of one client is unknown to another", async () => {
