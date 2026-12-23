@@ -3,9 +3,10 @@
  * `npm run check` passes on a machine without one and says what did not run, and CI
  * fails instead, because there the job gives the address.
  */
-import { afterEach, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import {
   addressOf,
+  coverageFloor,
   missing,
   noticeOf,
   saidToTheWorker,
@@ -102,4 +103,37 @@ test("what is missing is said out loud, once, and nothing is said when it is the
   } finally {
     process.stdout.write = wrote;
   }
+});
+
+describe("the floor of the coverage", () => {
+  test("with every address there, it is the floor of the design", () => {
+    process.env[POSTGRES.variable] = "postgres://somewhere/one";
+    process.env[OTHER.variable] = "postgres://somewhere/two";
+    expect(coverageFloor([POSTGRES, OTHER])).toEqual({
+      percent: 90,
+      why: "every address is there",
+    });
+  });
+
+  test("with one missing it does not apply, and says which one", () => {
+    // Whole files of tests do not run, and the code they are the only cover for counts as
+    // uncovered: `framework-sql` alone takes the number from 99% to 88%. Holding the same
+    // floor there turns `npm run check` red for a reason that is not a fault, and the
+    // first thing anybody would do about that is stop trusting the number.
+    process.env[POSTGRES.variable] = "postgres://somewhere/one";
+    delete process.env[OTHER.variable];
+    const floor = coverageFloor([POSTGRES, OTHER]);
+    expect(floor.percent).toBe(0);
+    expect(floor.why).toContain(OTHER.variable);
+    expect(floor.why).not.toContain(POSTGRES.variable);
+  });
+
+  test("with none of them, it names them all", () => {
+    delete process.env[POSTGRES.variable];
+    delete process.env[OTHER.variable];
+    const floor = coverageFloor([POSTGRES, OTHER]);
+    expect(floor.percent).toBe(0);
+    expect(floor.why).toContain(POSTGRES.variable);
+    expect(floor.why).toContain(OTHER.variable);
+  });
 });
