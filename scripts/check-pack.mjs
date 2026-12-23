@@ -7,8 +7,15 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-/** What a published package may carry. Everything else is a finding. */
-const ALLOWED = ["dist/", "src/", "README.md", "LICENSE", "package.json"];
+/**
+ * What a published package may carry. Everything else is a finding.
+ *
+ * Written by hand and never read from `files` of the manifest: a manifest that says
+ * `files: ["."]` would then teach this guard to accept everything, which is the one
+ * answer it may not give. `migrations/` is the folder of SQL that `framework-sql`
+ * publishes and its program reads once installed.
+ */
+export const ALLOWED = ["dist/", "migrations/", "src/", "README.md", "LICENSE", "package.json"];
 
 /** A range that names no version at all, or names a place on this machine. */
 const NOT_A_VERSION = ["*", "workspace:", "file:", "link:", "portal:"];
@@ -77,7 +84,7 @@ export function checkPack(folder) {
         findings.push({
           package: name,
           about: path,
-          reason: "the file is outside dist, src, README.md, LICENSE and package.json",
+          reason: "the file is outside dist, migrations, src, README.md, LICENSE and package.json",
         });
       }
     }

@@ -16,6 +16,11 @@
           "type": "json",
           "path": "packages/framework-hono/package.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "packages/framework-sql/package.json",
+          "jsonpath": "$.version"
         }
       ]
     }
