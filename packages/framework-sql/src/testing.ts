@@ -87,3 +87,7 @@ export async function looking(name: string, at: () => Promise<string>): Promise<
     return checked(name, false, error instanceof Error ? error.message : String(error));
   }
 }
+
+// The suites themselves. `middag-io/middag-js-framework#15` is the first of them.
+export { theFilterByCustomer, withoutTheFilter, WITHOUT_CUSTOMER } from "./customer-suite.js";
+export type { CustomerRef, FilterNeeds, FilterTables, MemoRow } from "./customer-suite.js";

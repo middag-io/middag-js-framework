@@ -14,7 +14,8 @@ import type { PoolClient } from "pg";
 import type { Context } from "@middag-io/framework";
 import { AppError } from "@middag-io/framework";
 import type { HealthCheck, HealthStatus } from "@middag-io/framework";
-import type { Database, PostgresDatabase, Statement, StoreOptions } from "./client.js";
+import type { Database, PostgresDatabase, Statement, Store, StoreOptions } from "./client.js";
+import { customersOf } from "./customers.js";
 import { ofContext, onePerCall } from "./lending.js";
 import type { Closes, Ended, Lends, Lent, Talks } from "./lending.js";
 import { failureOf } from "./failures.js";
@@ -384,7 +385,7 @@ function isCompilable(step: Compilable<unknown> | Statement): step is Compilable
 }
 
 /** What `openPostgres` answers, until middag-io/middag-js-framework#18 gives it its shape. */
-export interface PostgresStore<Tables> {
+export interface PostgresStore<Tables> extends Store<Tables, PostgresDatabase<Tables>> {
   /**
    * For a call that has no context: `may()`, and the check at the start. In a Worker it
    * opens a connection of its own and closes it before it answers, because there is no
@@ -445,9 +446,21 @@ export async function openPostgres<Tables>(
     },
   ];
 
+  const inContext = (context: Context): PostgresDatabase<Tables> =>
+    storeOn<Tables>(compiler, mine, forContext(context), options);
+
   return {
+    // Until middag-io/middag-js-framework#17 the policies are not there, so what this
+    // store has is the filter and nothing underneath it, the same as D1.
+    barrier: "filter_only",
+    // Per context, and not one database kept: on a Worker the connection a query goes on
+    // is the one that context is lending, and a database made once would be of the first
+    // context that asked.
+    customers: customersOf<Tables, PostgresDatabase<Tables>>(inContext, compiler, {
+      withoutCustomer: options.withoutCustomer,
+    }),
     database: storeOn<Tables>(compiler, mine, alone, options),
-    inContext: (context: Context) => storeOn<Tables>(compiler, mine, forContext(context), options),
+    inContext,
     health,
   };
 }

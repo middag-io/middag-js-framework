@@ -18,7 +18,8 @@ import {
   type Driver,
   type InferResult,
 } from "kysely";
-import type { Database, Statement, StoreOptions } from "./client.js";
+import type { Database, Statement, Store, StoreOptions } from "./client.js";
+import { customersOf } from "./customers.js";
 import { heldStep, stepOf } from "./statements.js";
 
 /**
@@ -52,12 +53,6 @@ export interface D1Options extends StoreOptions {
   database: D1Binding;
 }
 
-/** What `openD1` answers while the package is being built. */
-export interface OpenedD1<Tables> {
-  database: Database<Tables>;
-  health: HealthCheck;
-}
-
 /**
  * The guard of `expectRows()`, which is the second of the two statements it becomes.
  *
@@ -86,7 +81,7 @@ const NO_CODES: ReadonlySet<string> = new Set<string>();
  * `timeoutMs` is how long anybody waits, and never how long the database works: D1 takes no
  * limit of its own, so what passes it is given up on, not stopped.
  */
-export function openD1<Tables>(options: D1Options): OpenedD1<Tables> {
+export function openD1<Tables>(options: D1Options): Store<Tables> {
   const binding = options.database;
   const timeoutMs = options.timeoutMs;
   // The identity of this client, which is what tells its steps from another's.
@@ -139,7 +134,14 @@ export function openD1<Tables>(options: D1Options): OpenedD1<Tables> {
     },
   };
 
-  return { database, health };
+  return {
+    // D1 has no row-level security: what the filter misses, nothing underneath catches.
+    barrier: "filter_only",
+    customers: customersOf<Tables, Database<Tables>>(() => database, kysely, {
+      withoutCustomer: options.withoutCustomer,
+    }),
+    health: [health],
+  };
 }
 
 /** The statement of a compiled query, with its parameters where the database wants them. */

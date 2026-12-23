@@ -6,8 +6,8 @@ refuses what the filter misses.
 
 > **This package is being built.** `0.2.0` is its first version, issue by issue under
 > [middag-io/middag-js-framework#12](https://github.com/middag-io/middag-js-framework/issues/12).
-> What is here today is the shape of the client, and the program that runs the
-> migrations.
+> What is here today is the client of both databases, the filter by customer, and the
+> program that runs the migrations.
 
 ## It does not
 
@@ -156,6 +156,86 @@ compile.
 Workers runtime, which is where the tests run. This line stays until the proof of
 [#12](https://github.com/middag-io/middag-js-framework/issues/12), or a service of ours,
 has used a remote one.
+
+## The filter by customer
+
+A store hands out no database of its own. A project asks for the database of the customer
+in hand, and every query of it carries `customer_ref` by itself — in the `where`, in the
+`on` of a join so that a left join stays one, inside a subquery, a common table expression
+and each side of a union, and in an `update` and a `delete`:
+
+```ts
+const store = openD1<Tables>({ database: env.DB, timeoutMs: 5_000 });
+
+const database = store.customers.for(context); // customer_required with no customer
+const mine = await database.run(database.query.selectFrom("note").selectAll());
+
+// Every customer at once, for a job or a list of the operator. The reason goes to the log
+// with the request and the actor, and an empty one is refused.
+const all = store.customers.across(context, "the nightly list of unpaid invoices");
+```
+
+Declare the column so that the types say what the filter does:
+
+```ts
+import type { ColumnType } from "@middag-io/framework-sql";
+
+type CustomerRef = ColumnType<string, string | undefined, never>;
+
+interface Tables {
+  note: { id: string; customer_ref: CustomerRef; text: string };
+}
+```
+
+Read like any other column; given on an insert or left to the filter to fill in; and
+`never` on an update, which is the type saying what the client refuses at run time.
+
+### What a write may say
+
+| What the project writes                                        | What happens                                                                    |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Insert with no customer                                        | The customer is filled in                                                       |
+| Insert with its own customer                                   | Taken as it is                                                                  |
+| Insert with another customer, alone or among its own           | `customer_mismatch`, before the database                                        |
+| Several rows, one of them with no customer                     | The same                                                                        |
+| Insert from a query, or `replace into`                         | `insert_source_refused`: the customer of each row cannot be read before it runs |
+| Update that changes the customer, in `set` or in `on conflict` | `customer_change_refused`                                                       |
+| `on conflict do update` that finds the row of another customer | **Nothing changes and nothing warns.** Guard it with `expectRows`               |
+| `on conflict do nothing` that finds that row                   | Nothing changes and nothing warns                                               |
+
+The row to read twice is `on conflict do update`. The filter is in the `where` of the
+update, so the row of the other customer is left alone — and an upsert that changed
+nothing looks exactly like one whose row was not there. Write it as a step of `atomic()`
+with `expectRows(query, 1)` when the difference matters, and the write undoes itself
+instead of passing for done. On Postgres, from
+[#17](https://github.com/middag-io/middag-js-framework/issues/17), the database refuses
+the case outright and the client answers `conflict` (`row_exists`).
+
+### What the filter will not read
+
+Plain SQL — the `sql` tag — is refused in `for()` with `raw_sql_refused`, wherever it is:
+as the whole query, as a column, in a `where`, in an `order by`. The filter cannot read it,
+and what it cannot read it cannot answer for. `merge` is refused for the same reason, and
+the schema is not changed from a database bound to a customer. `across()` takes plain SQL,
+because it promises nothing about customers.
+
+A kind of node the filter does not know is refused too (`query_node_unknown`), so a new
+version of Kysely stops the query instead of quietly passing one through unfiltered.
+
+### Two locks, and neither one is the other
+
+The filter puts the customer into the tree of the query, so the SQL that leaves is filtered
+whoever compiles it. The second lock — the policies of
+[#17](https://github.com/middag-io/middag-js-framework/issues/17) on Postgres — refuses the
+row underneath, and D1 has nothing of the sort.
+
+They do not replace each other. A query that this package did not build, or one written
+around the filter, is stopped only by the policy; and a foreign key between two tables with
+no customer on both sides lets **one customer delete another's rows** without ever reading
+them, which is the case the filter cannot see at all. The other way round, a perfectly
+filtered query still needs the client to run it: the limit of time, the transaction and, on
+Postgres, the setting the policy reads, all live in `run()`, `atomic()` and `transaction()`
+— which is why `execute()` of a Kysely builder is refused with `query_not_run_here`.
 
 ## Of Kysely, only what a project writes
 

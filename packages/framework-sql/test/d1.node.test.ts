@@ -8,6 +8,7 @@
 import { expect, test } from "vitest";
 import { isAppError } from "@middag-io/framework";
 import { openD1 } from "../src/d1.js";
+import { everyCustomer } from "./support/anybody.js";
 import type { D1Answer, D1Binding, D1Prepared } from "../src/d1.js";
 
 interface Tables {
@@ -32,7 +33,7 @@ test("the failure that arrives after the limit is handled, and ends no process",
   process.on("unhandledRejection", watch);
 
   try {
-    const { database } = openD1<Tables>({ database: failingLate(20), timeoutMs: 5 });
+    const database = everyCustomer(openD1<Tables>({ database: failingLate(20), timeoutMs: 5 }));
     await database.run(database.query.selectFrom("orders").select("id")).catch((error: unknown) => {
       expect(isAppError(error) && error.code).toBe("database_timeout");
     });
