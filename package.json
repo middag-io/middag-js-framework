@@ -25,8 +25,9 @@
     "check:packages": "node scripts/check-packages.mjs",
     "check:api": "node scripts/api-report.mjs",
     "api:update": "npm run build && node scripts/api-report.mjs --write",
+    "check:migrations": "node scripts/check-migrations.mjs",
     "check:contracts": "node scripts/check-contracts.mjs",
-    "check": "npm run build && npm run typecheck && npm run lint && npm run format:check && npm run test:coverage && npm run check:packages && npm run check:api && npm run check:contracts"
+    "check": "npm run build && npm run typecheck && npm run lint && npm run format:check && npm run test:coverage && npm run check:packages && npm run check:api && npm run check:contracts && npm run check:migrations"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.6",

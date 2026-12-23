@@ -108,6 +108,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # A released migration never changes, and the gate below does not reach this: a
+      # database that already ran a file cannot be asked to run it again, so there is no
+      # label and no note in `UPGRADING.md` that would make it safe.
+      - run: npm run check:migrations
       - run: npm run check:api
       - id: contracts
         run: npm run check:contracts

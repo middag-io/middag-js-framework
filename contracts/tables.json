@@ -1,0 +1,19 @@
+{
+  "//": "The tables of the framework and their columns, as Postgres holds them after the migrations of packages/framework-sql/migrations/postgres have run. Taking a table or a column away, or renaming one, is a break: a project reads these. packages/framework-sql/test/tables.node.test.ts applies the migrations to an empty database and holds the two the same.",
+  "tables": {
+    "framework_environment": {
+      "name": "text not null",
+      "one_row": "boolean not null",
+      "written_at": "timestamp with time zone not null"
+    },
+    "framework_migration": {
+      "finished_at": "timestamp with time zone",
+      "name": "text not null",
+      "number": "integer not null",
+      "sha256": "text not null",
+      "source": "text not null",
+      "started_at": "timestamp with time zone not null",
+      "state": "text not null"
+    }
+  }
+}
