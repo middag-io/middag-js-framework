@@ -165,7 +165,9 @@ async function runMigrate(
     for (const file of report.pending) console.out(`would apply    ${shown(file)}`);
     return;
   }
-  console.out(`environment    ${report.environment ?? "(none)"}`);
+  // Not `?? "(none)"`: a run that applied its files wrote the name and read it back, so
+  // there is no run that reaches this line without one.
+  console.out(`environment    ${report.environment as string}`);
   if (report.applied.length === 0) console.out("nothing to apply");
   for (const file of report.applied) console.out(`applied        ${shown(file)}`);
 }

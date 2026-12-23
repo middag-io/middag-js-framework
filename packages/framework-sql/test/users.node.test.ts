@@ -7,7 +7,14 @@
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+
+// Not this file's own doing: the suite grew with the tests of the runner of migrations,
+// and a test here that makes roles against a real Postgres no longer fits in the five
+// seconds a test is given by default. The limit is of the file, named once, so that a
+// loaded machine does not read as a test that found something.
+const SLOW = 60_000;
+vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
 import { Pool } from "pg";
 import { verdictOn, whyItFailed } from "./support/needs.js";
 import { DATABASE } from "./support/where.js";
