@@ -1,5 +1,9 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+// These two come from the test support of `framework-sql`, and not the other way round,
+// because the Hyperdrive bindings have to be worked out from `TEST_POSTGRES_URL` before
+// this file is read, and this file is read before anything else runs. A package that is
+// removed takes them with it, and this config stops compiling until they go too.
 import { saidToTheWorker } from "./packages/framework-sql/test/support/needs.js";
 import { hyperdrives } from "./packages/framework-sql/test/support/where.js";
 

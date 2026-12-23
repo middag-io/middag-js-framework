@@ -14,8 +14,10 @@
  * that package instead of to the one the `workerd` condition names, and `new Client()`
  * throws `CloudflareSocket is not a constructor`. Measured; `resolve.conditions`,
  * `ssr.resolve.conditions`, `ssr.resolve.externalConditions` and an alias change
- * nothing. Whether the client of the package gives the socket in the same way is a
- * decision of its own, and is not made here.
+ * nothing. The client of the package will do the same, by a decision of its own:
+ * `pg-cloudflare` becomes a dependency of `@middag-io/framework-sql`, at the range `pg`
+ * itself asks for, and the import lives in the branch that runs in a Worker. That lands
+ * with the Postgres client, in `middag-io/middag-js-framework#13`.
  */
 import { env } from "cloudflare:test";
 import { Client } from "pg";
