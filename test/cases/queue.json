@@ -1,0 +1,1686 @@
+{
+  "format": 1,
+  "about": "Each case starts with an empty database. 'at' is the time in seconds. 'expect' lists only the fields that matter; the others are free.",
+  "types": {
+    "confirmation": {
+      "max_failures": 3,
+      "timeout": 60,
+      "retry": [30, 120],
+      "deadline": 86400,
+      "on_lost": "retry",
+      "key_scope": "record",
+      "payload_days": 30,
+      "record_days": 90
+    },
+    "send_document": {
+      "max_failures": 3,
+      "timeout": 60,
+      "retry": [30],
+      "deadline": 86400,
+      "on_lost": "hold",
+      "key_scope": "record",
+      "payload_days": 30,
+      "record_days": 90
+    },
+    "sync": {
+      "max_failures": 3,
+      "timeout": 60,
+      "retry": [30],
+      "deadline": 3600,
+      "on_lost": "retry",
+      "key_scope": "pending",
+      "payload_days": 1,
+      "record_days": 7
+    }
+  },
+  "lease_margin": 30,
+  "resend_after": 300,
+  "cases": [
+    {
+      "name": "q01 the work ends well",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {
+            "job": "j1",
+            "created": true
+          }
+        },
+        {
+          "at": 0,
+          "op": "relay",
+          "expect": {
+            "sent": ["j1"]
+          }
+        },
+        {
+          "at": 1,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 5,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "done",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 5,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "status": "ended",
+            "outcome": "done",
+            "attempts": 1,
+            "failures": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "q02 the fact is undone, and so is the job",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "undo": true,
+          "expect": {
+            "job": "j1"
+          }
+        },
+        {
+          "at": 0,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "missing": true
+          }
+        },
+        {
+          "at": 0,
+          "op": "relay",
+          "expect": {
+            "sent": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "q03 the queue is down, and the job waits",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {
+            "created": true
+          }
+        },
+        {
+          "at": 0,
+          "op": "relay",
+          "queue": "down",
+          "expect": {
+            "sent": []
+          }
+        },
+        {
+          "at": 60,
+          "op": "relay",
+          "expect": {
+            "sent": ["j1"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "q04 the queue loses the message",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "relay",
+          "expect": {
+            "sent": ["j1"]
+          }
+        },
+        {
+          "at": 100,
+          "op": "relay",
+          "expect": {
+            "sent": []
+          }
+        },
+        {
+          "at": 300,
+          "op": "relay",
+          "expect": {
+            "sent": ["j1"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "q05 the message arrives before the job is visible",
+      "steps": [
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "skip": "missing"
+          }
+        },
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {
+            "created": true
+          }
+        },
+        {
+          "at": 1,
+          "op": "relay",
+          "expect": {
+            "sent": ["j1"]
+          }
+        }
+      ]
+    },
+    {
+      "name": "q06 the same message twice during the run",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 1,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 2,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "skip": "not_pending"
+          }
+        },
+        {
+          "at": 2,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "attempts": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "q07 the same message again after the end",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 1,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 2,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "done",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 9,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "skip": "not_pending"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q08 a message that arrives early",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "delay": 60,
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "relay",
+          "expect": {
+            "sent": []
+          }
+        },
+        {
+          "at": 10,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "skip": "not_due"
+          }
+        },
+        {
+          "at": 60,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "q09 fails, waits, and ends for good at the limit",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 1,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "fail",
+          "code": "mail_down",
+          "expect": {
+            "status": "pending",
+            "available_at": 31
+          }
+        },
+        {
+          "at": 31,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 2
+          }
+        },
+        {
+          "at": 32,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 2,
+          "result": "fail",
+          "code": "mail_down",
+          "expect": {
+            "status": "pending",
+            "available_at": 152
+          }
+        },
+        {
+          "at": 152,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 3
+          }
+        },
+        {
+          "at": 153,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 3,
+          "result": "fail",
+          "code": "mail_down",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 153,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "outcome": "failed",
+            "code": "mail_down",
+            "failures": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "q10 a refusal is not tried again",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 1,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "refuse",
+          "code": "no_address",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 1,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "outcome": "refused",
+            "code": "no_address",
+            "failures": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "q11 the worker dies, and the attempt counts",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 89,
+          "op": "recover",
+          "expect": {
+            "lost": []
+          }
+        },
+        {
+          "at": 90,
+          "op": "recover",
+          "expect": {
+            "lost": ["j1"]
+          }
+        },
+        {
+          "at": 90,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "status": "pending",
+            "attempts": 1,
+            "failures": 1,
+            "code": "worker_lost"
+          }
+        },
+        {
+          "at": 120,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "q12 a job that kills every worker stops",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "sync",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 90,
+          "op": "recover",
+          "expect": {
+            "lost": ["j1"]
+          }
+        },
+        {
+          "at": 120,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 2
+          }
+        },
+        {
+          "at": 210,
+          "op": "recover",
+          "expect": {
+            "lost": ["j1"]
+          }
+        },
+        {
+          "at": 240,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 3
+          }
+        },
+        {
+          "at": 330,
+          "op": "recover",
+          "expect": {
+            "lost": ["j1"]
+          }
+        },
+        {
+          "at": 330,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "status": "ended",
+            "outcome": "unknown",
+            "code": "worker_lost",
+            "failures": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "q13 the slow worker comes back after losing its turn",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 90,
+          "op": "recover",
+          "expect": {
+            "lost": ["j1"]
+          }
+        },
+        {
+          "at": 120,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 2
+          }
+        },
+        {
+          "at": 121,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "done",
+          "expect": {
+            "error": "job_claim_lost"
+          }
+        },
+        {
+          "at": 121,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "status": "running",
+            "attempts": 2
+          }
+        },
+        {
+          "at": 125,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 2,
+          "result": "done",
+          "expect": {
+            "status": "ended"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q14 a lost call waits for a person",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "send_document",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 90,
+          "op": "recover",
+          "expect": {
+            "lost": ["j1"]
+          }
+        },
+        {
+          "at": 90,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "status": "held",
+            "outcome": "unknown",
+            "code": "held_no_intent"
+          }
+        },
+        {
+          "at": 90,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "skip": "not_pending"
+          }
+        },
+        {
+          "at": 999,
+          "op": "resolve",
+          "id": "j1",
+          "by": "ana",
+          "outcome": "done",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 999,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "outcome": "done",
+            "last_by": "ana"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q15 asks to come back later, and that is not a failure",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "send_document",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 5,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "later",
+          "seconds": 600,
+          "code": "provider_unknown",
+          "expect": {
+            "status": "pending",
+            "available_at": 605
+          }
+        },
+        {
+          "at": 5,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "attempts": 1,
+            "failures": 0,
+            "outcome": null
+          }
+        },
+        {
+          "at": 605,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 2
+          }
+        },
+        {
+          "at": 606,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 2,
+          "result": "hold",
+          "code": "provider_unknown",
+          "expect": {
+            "status": "held"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q16 coming back later has an end",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "sync",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 5,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "later",
+          "seconds": 7200,
+          "code": "not_ready",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 5,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "outcome": "failed",
+            "code": "deadline"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q17 nobody works, and the deadline passes",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "sync",
+          "expect": {}
+        },
+        {
+          "at": 3599,
+          "op": "stats",
+          "expect": {
+            "pending": 1,
+            "oldest_due": 3599
+          }
+        },
+        {
+          "at": 3600,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "skip": "deadline"
+          }
+        },
+        {
+          "at": 3600,
+          "op": "recover",
+          "expect": {
+            "lost": []
+          }
+        },
+        {
+          "at": 3600,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "status": "ended",
+            "outcome": "failed",
+            "code": "deadline",
+            "attempts": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "q18 cancelled before it starts",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 1,
+          "op": "cancel",
+          "id": "j1",
+          "by": "bruno",
+          "expect": {
+            "answer": "cancelled"
+          }
+        },
+        {
+          "at": 2,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "skip": "not_pending"
+          }
+        },
+        {
+          "at": 2,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "status": "ended",
+            "outcome": "cancelled",
+            "last_by": "bruno"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q19 cancelled while it runs, and the work wins",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 1,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1,
+            "cancel_requested": false
+          }
+        },
+        {
+          "at": 2,
+          "op": "cancel",
+          "id": "j1",
+          "by": "bruno",
+          "expect": {
+            "answer": "requested"
+          }
+        },
+        {
+          "at": 3,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "done",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 3,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "outcome": "done"
+          }
+        },
+        {
+          "at": 4,
+          "op": "cancel",
+          "id": "j1",
+          "by": "bruno",
+          "expect": {
+            "answer": "too_late"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q20 cancelled while it runs, and it then fails",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 1,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 2,
+          "op": "cancel",
+          "id": "j1",
+          "by": "bruno",
+          "expect": {
+            "answer": "requested"
+          }
+        },
+        {
+          "at": 3,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "fail",
+          "code": "mail_down",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 3,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "outcome": "cancelled",
+            "code": "mail_down"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q21 stops between two parts",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 1,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 2,
+          "op": "cancel",
+          "id": "j1",
+          "by": "bruno",
+          "expect": {
+            "answer": "requested"
+          }
+        },
+        {
+          "at": 3,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "stopped",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 3,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "outcome": "cancelled"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q22 a person repeats a job that ended badly",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 1,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "refuse",
+          "code": "no_address",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 500,
+          "op": "retry",
+          "id": "j1",
+          "by": "bruno",
+          "expect": {
+            "status": "pending"
+          }
+        },
+        {
+          "at": 500,
+          "op": "retry",
+          "id": "j1",
+          "by": "ana",
+          "expect": {
+            "error": "job_not_repeatable"
+          }
+        },
+        {
+          "at": 501,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 2
+          }
+        },
+        {
+          "at": 502,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 2,
+          "result": "fail",
+          "code": "mail_down",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 502,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "outcome": "failed",
+            "attempts": 2,
+            "last_by": "bruno"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q23 a job that ended well is not repeated",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 1,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "done",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 2,
+          "op": "retry",
+          "id": "j1",
+          "by": "bruno",
+          "expect": {
+            "error": "job_not_repeatable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q24 the data is gone, and it cannot be repeated",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 0,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "refuse",
+          "code": "no_address",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 2591999,
+          "op": "purge",
+          "expect": {
+            "payloads": 0,
+            "jobs": 0
+          }
+        },
+        {
+          "at": 2592000,
+          "op": "purge",
+          "expect": {
+            "payloads": 1,
+            "jobs": 0
+          }
+        },
+        {
+          "at": 2592001,
+          "op": "retry",
+          "id": "j1",
+          "by": "bruno",
+          "expect": {
+            "error": "job_payload_gone"
+          }
+        },
+        {
+          "at": 7776000,
+          "op": "purge",
+          "expect": {
+            "payloads": 0,
+            "jobs": 1
+          }
+        },
+        {
+          "at": 7776000,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "missing": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "q25 what has not ended is never purged",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "send_document",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 1,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "hold",
+          "code": "provider_unknown",
+          "expect": {
+            "status": "held"
+          }
+        },
+        {
+          "at": 99999999,
+          "op": "purge",
+          "expect": {
+            "payloads": 0,
+            "jobs": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "q26 the same key, the same job",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "key": "inv_812",
+          "payload": {
+            "document": 812
+          },
+          "expect": {
+            "job": "j1",
+            "created": true
+          }
+        },
+        {
+          "at": 1,
+          "op": "enqueue",
+          "id": "j2",
+          "type": "confirmation",
+          "key": "inv_812",
+          "payload": {
+            "document": 812
+          },
+          "expect": {
+            "job": "j1",
+            "created": false
+          }
+        },
+        {
+          "at": 2,
+          "op": "enqueue",
+          "id": "j3",
+          "type": "confirmation",
+          "key": "inv_812",
+          "payload": {
+            "document": 9
+          },
+          "expect": {
+            "error": "job_key_conflict"
+          }
+        },
+        {
+          "at": 3,
+          "op": "enqueue",
+          "id": "j4",
+          "type": "confirmation",
+          "key": "inv_812",
+          "customer": "b",
+          "payload": {
+            "document": 812
+          },
+          "expect": {
+            "job": "j4",
+            "created": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "q27 a change during the run asks for another run",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "sync",
+          "key": "course_7",
+          "expect": {
+            "job": "j1",
+            "created": true
+          }
+        },
+        {
+          "at": 1,
+          "op": "enqueue",
+          "id": "j2",
+          "type": "sync",
+          "key": "course_7",
+          "expect": {
+            "job": "j1",
+            "created": false
+          }
+        },
+        {
+          "at": 2,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 3,
+          "op": "enqueue",
+          "id": "j3",
+          "type": "sync",
+          "key": "course_7",
+          "expect": {
+            "job": "j3",
+            "created": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "q28 two jobs on the same thing take turns",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "sync",
+          "exclusive": "course_7",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j2",
+          "type": "sync",
+          "exclusive": "course_7",
+          "expect": {}
+        },
+        {
+          "at": 1,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 1,
+          "op": "claim",
+          "id": "j2",
+          "expect": {
+            "skip": "busy"
+          }
+        },
+        {
+          "at": 1,
+          "op": "get",
+          "id": "j2",
+          "expect": {
+            "status": "pending",
+            "attempts": 0,
+            "failures": 0
+          }
+        },
+        {
+          "at": 2,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "done",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 3,
+          "op": "claim",
+          "id": "j2",
+          "expect": {
+            "attempt": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "q29 a run that fails returns to a line where the key is taken",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "sync",
+          "key": "course_7",
+          "expect": {
+            "created": true
+          }
+        },
+        {
+          "at": 1,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 2,
+          "op": "enqueue",
+          "id": "j2",
+          "type": "sync",
+          "key": "course_7",
+          "expect": {
+            "job": "j2",
+            "created": true
+          }
+        },
+        {
+          "at": 3,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "fail",
+          "code": "site_down",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 3,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "outcome": "failed",
+            "code": "replaced"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q31 cancelled while it runs, and the worker dies",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "expect": {}
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 1,
+          "op": "cancel",
+          "id": "j1",
+          "by": "bruno",
+          "expect": {
+            "answer": "requested"
+          }
+        },
+        {
+          "at": 90,
+          "op": "recover",
+          "expect": {
+            "lost": ["j1"]
+          }
+        },
+        {
+          "at": 90,
+          "op": "get",
+          "id": "j1",
+          "expect": {
+            "status": "ended",
+            "outcome": "unknown",
+            "code": "worker_lost"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q32 the line moved on, and the old job is not put back",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "sync",
+          "key": "course_7",
+          "expect": {
+            "created": true
+          }
+        },
+        {
+          "at": 1,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 2,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "refuse",
+          "code": "bad",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 3,
+          "op": "enqueue",
+          "id": "j2",
+          "type": "sync",
+          "key": "course_7",
+          "expect": {
+            "job": "j2",
+            "created": true
+          }
+        },
+        {
+          "at": 4,
+          "op": "retry",
+          "id": "j1",
+          "by": "bruno",
+          "expect": {
+            "error": "job_replaced"
+          }
+        }
+      ]
+    },
+    {
+      "name": "q33 the same key after the payload was purged gives the same job",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "key": "inv_812",
+          "payload": {
+            "document": 812
+          },
+          "expect": {
+            "created": true
+          }
+        },
+        {
+          "at": 0,
+          "op": "claim",
+          "id": "j1",
+          "expect": {
+            "attempt": 1
+          }
+        },
+        {
+          "at": 1,
+          "op": "finish",
+          "id": "j1",
+          "attempt": 1,
+          "result": "done",
+          "expect": {
+            "status": "ended"
+          }
+        },
+        {
+          "at": 2592001,
+          "op": "purge",
+          "expect": {
+            "payloads": 1,
+            "jobs": 0
+          }
+        },
+        {
+          "at": 2592002,
+          "op": "enqueue",
+          "id": "j2",
+          "type": "confirmation",
+          "key": "inv_812",
+          "payload": {
+            "document": 812
+          },
+          "expect": {
+            "job": "j1",
+            "created": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "q34 the order of the fields is not another payload",
+      "steps": [
+        {
+          "at": 0,
+          "op": "enqueue",
+          "id": "j1",
+          "type": "confirmation",
+          "key": "inv_812",
+          "payload": {
+            "document": 812,
+            "to": {
+              "a": 1,
+              "b": 2
+            }
+          },
+          "expect": {
+            "created": true
+          }
+        },
+        {
+          "at": 1,
+          "op": "enqueue",
+          "id": "j2",
+          "type": "confirmation",
+          "key": "inv_812",
+          "payload": {
+            "to": {
+              "b": 2,
+              "a": 1
+            },
+            "document": 812
+          },
+          "expect": {
+            "job": "j1",
+            "created": false
+          }
+        }
+      ]
+    }
+  ]
+}
