@@ -37,6 +37,18 @@ export interface AppliedMigration {
   readonly state: "started" | "done";
 }
 
+/**
+ * The users of the database, as the first run is told them. `users.sql` takes their names
+ * as arguments, so this framework does not know them: they are written once, into
+ * `framework_setting`, and `framework_user()` is how a migration of the project asks.
+ */
+export interface Users {
+  readonly mode: "apart" | "same_user";
+  readonly app: string;
+  readonly framework: string;
+  readonly across: string;
+}
+
 /** What a run did, or would do. The environment is absent until a name was written. */
 export interface MigrationReport {
   readonly applied: readonly MigrationFile[];
@@ -64,6 +76,8 @@ export interface RunnerOptions {
   readonly waitSeconds: number;
   /** Says what would run and changes nothing, not even the ledger. */
   readonly plan: boolean;
+  /** Written on the first run, and compared on every one after it. */
+  readonly users?: Users | undefined;
   /**
    * Internal, and not an argument of the program: it turns the lock off so that a test can
    * prove that the ledger alone already stops a file from running twice. Nothing but a
@@ -449,6 +463,60 @@ async function bootstrap(client: Client, ledger: MigrationFile): Promise<boolean
   }
 }
 
+/** What `framework_setting` is told, by its key. */
+function settingsOf(users: Users): readonly (readonly [string, string])[] {
+  return [
+    ["users", users.mode],
+    ["user_app", users.app],
+    ["user_framework", users.framework],
+    ["user_across", users.across],
+  ];
+}
+
+/**
+ * Writes the users on the first run and compares them on every one after it.
+ *
+ * It runs **between the files of the framework and those of the project**, and that order
+ * is the point: `framework_setting` is made by a file of the framework, and
+ * `framework_protect()` — which a migration of the project calls — reads it. Written after
+ * the project, it would be written after the first thing that needed it.
+ *
+ * A name that changed is refused rather than written over. The permissions already given
+ * are to the old name, and a second name silently taking its place would leave a database
+ * whose tables answer to a user nobody is looking at.
+ */
+async function settleUsers(client: Client, users: Users): Promise<void> {
+  const there = await one<{ there: boolean }>(
+    client,
+    "select to_regclass('framework_setting') is not null as there",
+  );
+  if (there?.there !== true) return;
+
+  for (const [key, value] of settingsOf(users)) {
+    await client.query(
+      "insert into framework_setting (key, value) values ($1, $2) on conflict (key) do nothing",
+      [key, value],
+    );
+  }
+
+  const held = await client.query<{ key: string; value: string }>(
+    "select key, value from framework_setting where key = any($1::text[])",
+    [settingsOf(users).map(([key]) => key)],
+  );
+  const now = new Map(held.rows.map((row) => [row.key, row.value]));
+  const changed = settingsOf(users)
+    .filter(([key, value]) => now.get(key) !== value)
+    .map(([key]) => key);
+
+  if (changed.length > 0) {
+    conflict(
+      "database_users_changed",
+      `This database was set up with other users, and these are not them: ${changed.join(", ")}. ` +
+        "The permissions it already gave are to the names it was set up with.",
+    );
+  }
+}
+
 function ledgerOf(framework: readonly MigrationFile[]): MigrationFile {
   const ledger = framework[0];
   if (ledger === undefined || ledger.number !== 0) {
@@ -545,7 +613,16 @@ export async function migrate(options: RunnerOptions): Promise<MigrationReport |
     }
 
     const pending = pendingOf(files, already);
-    for (const file of pending) {
+    // The framework first, then the users it was told, then the project: a migration of
+    // the project that calls `framework_protect()` reads the users, and reading them
+    // before they are there is the one order that cannot work.
+    for (const file of pending.filter((one) => one.source === "framework")) {
+      if (held !== undefined) await stillOurs(client, held, file.file);
+      await apply(client, file);
+      applied.push(file);
+    }
+    if (options.users !== undefined) await settleUsers(client, options.users);
+    for (const file of pending.filter((one) => one.source === "project")) {
       if (held !== undefined) await stillOurs(client, held, file.file);
       await apply(client, file);
       applied.push(file);

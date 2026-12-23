@@ -21,6 +21,11 @@
       "source": "text not null",
       "started_at": "timestamp with time zone not null",
       "state": "text not null"
+    },
+    "framework_setting": {
+      "key": "text not null",
+      "value": "text not null",
+      "written_at": "timestamp with time zone not null"
     }
   }
 }
