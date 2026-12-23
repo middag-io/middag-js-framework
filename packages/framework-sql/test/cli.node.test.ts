@@ -143,7 +143,10 @@ describe("the program, before it opens anything", () => {
     const folder = folderOf({});
     const heard = said();
     expect(await main(["add-d1", "--dir", folder], heard, {})).toBe(0);
-    expect(readdirSync(folder)).toEqual(["0001_framework_environment.sql"]);
+    expect(readdirSync(folder).sort()).toEqual([
+      "0001_framework_environment.sql",
+      "0002_framework_customer_access.sql",
+    ]);
   });
 
   test("add-d1 without a folder is refused", async () => {
