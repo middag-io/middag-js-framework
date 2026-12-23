@@ -114,6 +114,9 @@ export interface Effect {
 }
 
 // @public
+export function endContext(context: Context): Promise<void>;
+
+// @public
 export type ErrorKind = "invalid" | "unauthenticated" | "forbidden" | "not_found" | "conflict" | "rate_limited" | "unsupported" | "not_configured" | "dependency_failed" | "outcome_unknown" | "partly_done" | "unavailable" | "internal";
 
 // @public
@@ -211,6 +214,9 @@ export interface Module<Routes = unknown> {
 
 // @public
 export function on<P>(event: EventType<P>, run: (payload: P, context: Context) => Promise<void>): Listener;
+
+// @public
+export function onContextEnd(context: Context, close: () => Promise<void>): void;
 
 // @public
 export interface OperationResult<T> {

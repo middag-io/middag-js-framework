@@ -5,8 +5,9 @@ What this repository is, the commands, and the one table that the build holds.
 ## What it is
 
 `middag-js-framework` is the MIDDAG Framework for TypeScript: an open-source base
-(Apache-2.0) for services, tools and screens. Two packages are published,
-`@middag-io/framework` and `@middag-io/framework-hono`, and they share one version.
+(Apache-2.0) for services, tools and screens. Three packages are published,
+`@middag-io/framework`, `@middag-io/framework-hono` and `@middag-io/framework-sql`, and they
+share one version.
 `examples/service` is a workspace and is never published.
 
 The accepted design is in the issues, and in `docs/`. `0.1.0` is built issue by issue
@@ -83,6 +84,7 @@ same way; `/// <reference lib="dom" />` names a library of TypeScript and is not
 | `packages/framework/src/log.ts`    | `@logtape/logtape`, `@logtape/redaction`, `@standard-schema/spec` |
 | the rest of `packages/framework`   | `@standard-schema/spec`                                           |
 | `packages/framework-hono`          | `@middag-io/framework`, `hono`, `@standard-schema/spec`           |
+| `packages/framework-sql`           | `@middag-io/framework`, `kysely`, `pg`                            |
 | `examples/service/src/domain`      | `@middag-io/framework`                                            |
 | the rest of `examples/service/src` | the two packages, `hono`, `zod`, `@hono/node-server`              |
 
@@ -109,7 +111,9 @@ read by nobody, and the script does not say so: that is its one limit.
 ## Tests
 
 - `vitest.config.ts` has two projects, `node` and `workers`, which run the same files. A
-  file that ends in `.node.test.ts` runs only in `node`.
+  file that ends in `.node.test.ts` runs only in `node`, and one that ends in
+  `.workers.test.ts` runs only in `workers`: it asks for what only that runtime has, such
+  as `cloudflare:test`, and would not load in the other.
 - A test imports its package **by name**, so that `exports` is proved, and **from `src/`**,
   so that the coverage counts what the tests run. A test of one package reads the `dist/` of
   the other, so `npm test` runs `tsc -b` first.

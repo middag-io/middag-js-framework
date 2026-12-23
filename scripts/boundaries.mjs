@@ -48,6 +48,14 @@ export const AREAS = [
     tree: "packages/framework-hono/src",
     allow: ["@middag-io/framework", "hono", "@standard-schema/spec"],
   },
+  {
+    // The only place that sees a database driver. `kysely` builds the query and its types
+    // stay in sight; `pg` speaks to Postgres. D1 is a binding of the runtime and is named
+    // by no import.
+    area: "packages/framework-sql/src",
+    tree: "packages/framework-sql/src",
+    allow: ["@middag-io/framework", "kysely", "pg"],
+  },
 ];
 
 const SOURCE = /\.(ts|tsx|mts|cts)$/;

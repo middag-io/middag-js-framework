@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    // The base says `"types": []`, so nothing is pulled in by being installed. This package
+    // speaks to a database: it opens sockets, hashes a file and reads an environment
+    // variable, all of them `node:`. The names are listed here rather than by a
+    // triple-slash `/// <reference types="node" />`, which `scripts/boundaries.mjs` reads
+    // as a package named outside the table, and rightly.
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts"]
+}

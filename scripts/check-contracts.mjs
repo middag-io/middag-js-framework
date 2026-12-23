@@ -581,18 +581,50 @@ export function growableTypes(root) {
 }
 
 /**
+ * A package the registry has never heard of. It is not a break, and it is not a silence
+ * either: it is written in the output, and counted in the summary.
+ */
+export const NEVER_PUBLISHED = Symbol("never published");
+
+/**
+ * Whether `npm view` failed because the registry has no such package, and not because it
+ * could not be read.
+ *
+ * With `--json`, npm writes the failure on stdout as `{ error: { code } }`. Only `E404`
+ * means there is nothing there. Anything else — no network, a proxy, a token that expired —
+ * is a registry that was not read, and the caller fails closed on it: a comparison that
+ * quietly falls back when the far side is unreachable is a guard that says yes for the one
+ * reason nobody checks.
+ */
+export function notOnTheRegistry(asked) {
+  let said;
+  try {
+    said = JSON.parse(asked.stdout);
+  } catch {
+    return false;
+  }
+  return said?.error?.code === "E404";
+}
+
+/**
  * The side already published, or the one written down.
  *
  * Until a version of a package is on npm there is nothing released to compare against, so
  * `test/fixtures/contracts/base` holds the types this repository starts from. The day the
  * first version is published the npm side takes over on its own, and the fixture becomes
  * the history of where it began.
+ *
+ * A package added later, in a release of its own, has neither: nobody has it, so nobody can
+ * be broken by it. That answers `NEVER_PUBLISHED`, which is not a break. Seeding a fixture
+ * from the working tree would be worse than saying nothing, because it compares the code
+ * with itself and reports that nothing changed — see `test/fixtures/contracts/base/README.md`.
  */
 function sideAlreadyOut(name, folder, temp) {
   const asked = spawnSync("npm", ["view", name, "version", "--json"], { encoding: "utf8" });
   if (asked.status !== 0 || asked.stdout.trim() === "") {
+    if (!notOnTheRegistry(asked)) return undefined;
     const base = join(root, "test", "fixtures", "contracts", "base", folder);
-    if (!existsSync(base)) return undefined;
+    if (!existsSync(base)) return NEVER_PUBLISHED;
     return { folder: base, from: "test/fixtures/contracts/base" };
   }
   const version = JSON.parse(asked.stdout);
@@ -667,12 +699,20 @@ if (calledDirectly) {
   const all = published(root);
   let breaks = 0;
   let unread = 0;
+  const unpublished = [];
   try {
     // Both sides whole, every package of each: one of ours names another in its types.
     const sides = { old: {}, new: {} };
     const from = [];
     for (const one of all) {
       const already = sideAlreadyOut(one.name, one.folder, temp);
+      if (already === NEVER_PUBLISHED) {
+        process.stdout.write(
+          `\n== ${one.name} ==\n  the registry has no such package, so nobody can be broken by it yet\n`,
+        );
+        unpublished.push(one.name);
+        continue;
+      }
       if (already === undefined) {
         process.stderr.write(`\n== ${one.name} ==\n  there is nothing to compare against\n`);
         breaks += 1;
@@ -718,6 +758,13 @@ if (calledDirectly) {
     process.stdout.write(
       `\n${unread} type(s) could not be compared, and are listed above by name. That is what they are: ` +
         "a type nobody looked at. It is said here so that it is read, not so that it is ignored.\n",
+    );
+  }
+  if (unpublished.length > 0) {
+    process.stdout.write(
+      `\n${unpublished.length} package(s) are on no registry and were not compared: ` +
+        `${unpublished.join(", ")}. The first version of one of them is a break of nothing, ` +
+        "and from the day it is published this check reads it like the others.\n",
     );
   }
   if (breaks > 0) {
