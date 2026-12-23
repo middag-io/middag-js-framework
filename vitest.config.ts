@@ -29,6 +29,10 @@ export default defineConfig({
       {
         plugins: [
           cloudflareTest({
+            // The Worker that `SELF.fetch` reaches. Two requests of the runtime are the
+            // only way to show what a connection kept between them does, and a test
+            // cannot make two by itself.
+            main: "./packages/framework-sql/test/fixtures/worker-main.ts",
             miniflare: {
               compatibilityDate: "2026-12-01",
               // Node.js compatibility is on by itself from the date 2026-08-04, so no

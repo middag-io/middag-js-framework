@@ -31,7 +31,7 @@ export const NEEDS: readonly Needs[] = [
     variable: "TEST_POSTGRES_URL",
     says: "HAS_DATABASE",
     files: [
-      "packages/framework-sql/test/worker-proxy.workers.test.ts",
+      "packages/framework-sql/test/worker.workers.test.ts",
       "packages/framework-sql/test/migrations.node.test.ts",
       "packages/framework-sql/test/pool.node.test.ts",
       "packages/framework-sql/test/tables.node.test.ts",
@@ -39,6 +39,7 @@ export const NEEDS: readonly Needs[] = [
       "packages/framework-sql/test/client.node.test.ts",
       "packages/framework-sql/test/users.node.test.ts",
       "packages/framework-sql/test/db-users.node.test.ts",
+      "packages/framework-sql/test/from-node.node.test.ts",
     ],
   },
 ];
