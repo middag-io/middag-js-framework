@@ -2,6 +2,7 @@
  * What the types of the D1 client say, proved by the compiler and by nothing else. This
  * file is type-checked by `tsconfig.test.json` and is run by no test.
  */
+import type { Context } from "@middag-io/framework";
 import type { Database, PostgresDatabase } from "../../src/client.js";
 import type { D1Binding } from "../../src/d1.js";
 import { openD1 } from "../../src/d1.js";
@@ -19,7 +20,9 @@ declare const binding: D1Database;
  */
 export const fits: D1Binding = binding;
 
-const { database } = openD1<Tables>({ database: binding, timeoutMs: 1000 });
+const store = openD1<Tables>({ database: binding, timeoutMs: 1000 });
+declare const anybody: Context;
+const database = store.customers.for(anybody);
 
 // D1 has no open transaction, and the type is where that is said.
 // @ts-expect-error -- `transaction` is of `PostgresDatabase`, and this is a `Database`.

@@ -8,12 +8,14 @@
  */
 import { expect, test } from "vitest";
 import { isAppError } from "@middag-io/framework";
+import type { HealthCheck } from "@middag-io/framework";
 import type { AppError } from "@middag-io/framework";
 import type { Generated } from "@middag-io/framework-sql";
 import type { Kysely } from "kysely";
 import { openD1 } from "../src/d1.js";
+import { everyCustomer } from "./support/anybody.js";
 import type { D1Answer, D1Binding, D1Prepared } from "../src/d1.js";
-import type { Statement } from "../src/client.js";
+import type { Database, Statement } from "../src/client.js";
 
 interface Tables {
   orders: { id: Generated<number>; amount: number };
@@ -61,8 +63,14 @@ function failing(said: string): D1Binding {
   return binding(() => Promise.reject(new Error(said))).database;
 }
 
-function opened(database: D1Binding, timeoutMs = 1000) {
-  return openD1<Tables>({ database, timeoutMs });
+function opened(
+  database: D1Binding,
+  timeoutMs = 1000,
+): { database: Database<Tables>; health: readonly HealthCheck[] } {
+  // Of every customer: what this file proves is the sending and the undoing, and the
+  // filter by customer is proved in `customers.workers.test.ts`.
+  const store = openD1<Tables>({ database, timeoutMs });
+  return { database: everyCustomer(store), health: store.health };
 }
 
 async function refused(work: Promise<unknown>): Promise<AppError> {
@@ -380,7 +388,7 @@ test("and neither does a query asked for in parts", async () => {
 test("the check of health fails with the database, and says nothing of it", async () => {
   const { health } = opened(failing("D1_ERROR: no such table: orders: SQLITE_ERROR"));
 
-  const error = await refused(health.run(AbortSignal.timeout(1000)));
+  const error = await refused(health[0]!.run(AbortSignal.timeout(1000)));
 
   expect(error.code).toBe("database_failed");
 });
