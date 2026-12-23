@@ -90,6 +90,7 @@ describe.skipIf(verdict !== "run")("the tables of the framework", () => {
       "framework_customer_access",
       "framework_environment",
       "framework_migration",
+      "framework_setting",
     ]);
     for (const columns of Object.values(contract.tables)) {
       expect(Object.keys(columns).length).toBeGreaterThan(0);

@@ -11,6 +11,26 @@
  */
 import { AppError } from "@middag-io/framework";
 
+/**
+ * The tables of this framework that belong to no customer, which a project does not have
+ * to name in `withoutCustomer`: they are not its tables and it did not make them.
+ *
+ * They are listed one by one and not by the shape of the name. Letting through everything
+ * called `framework_*` would hand a project a way to put a table of its own past this
+ * check by naming it well, which is the kind of exception nobody reads twice.
+ *
+ * `framework_customer_access` is **not** here. It is read by the user `framework` and
+ * never by `app`, and what `app` may do with it is said by `framework_internal` in
+ * `middag-io/middag-js-framework#18`; until that lands it has no policy, and a service
+ * whose user can read it is a service this refuses to start, which is what #19 expects.
+ */
+const OURS_WITHOUT_CUSTOMER = ["framework_environment", "framework_setting", "framework_migration"];
+
+/** The part after the schema, which is how the list above names one. */
+function bareName(name: string): string {
+  return name.slice(name.lastIndexOf(".") + 1);
+}
+
 /** What the project said it knows about. */
 export interface Accepted {
   /** Tables of the project that belong to no customer, such as the currencies. */
@@ -239,7 +259,10 @@ export function whatIsUnprotected(
   relations: readonly Relation[],
   accepted: Accepted,
 ): readonly Finding[] {
-  const mine = relations.filter((one) => !one.ofAnExtension && one.readable);
+  const mine = relations.filter(
+    (one) =>
+      !one.ofAnExtension && one.readable && !OURS_WITHOUT_CUSTOMER.includes(bareName(one.name)),
+  );
   const without = new Set(accepted.withoutCustomer);
   const tables = mine.filter((one) => one.kind === "table" || one.kind === "partitioned");
 
