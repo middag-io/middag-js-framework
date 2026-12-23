@@ -36,6 +36,7 @@ export const NEEDS: readonly Needs[] = [
       "packages/framework-sql/test/pool.node.test.ts",
       "packages/framework-sql/test/tables.node.test.ts",
       "packages/framework-sql/test/cli.node.test.ts",
+      "packages/framework-sql/test/runner-failures.node.test.ts",
       "packages/framework-sql/test/client.node.test.ts",
       "packages/framework-sql/test/users.node.test.ts",
       "packages/framework-sql/test/db-users.node.test.ts",
@@ -111,8 +112,15 @@ export interface Floor {
 /**
  * The floor of the coverage, which is a promise about **what ran**.
  *
- * With every address there, the whole suite runs and the floor of the design holds: 90% of the source
- * of every package. With one missing, whole files of tests are skipped, and the code they
+ * With every address there, the whole suite runs and the floor is **100%** of the source of
+ * every package. It is 100 and not a number below it because a floor below what the suite
+ * actually reaches is room for coverage to fall without anybody being told: the run would
+ * stay green while a branch nobody runs appeared, and the first time it mattered would be
+ * in production. A line that no test reaches is a line to test, to delete, or to name in
+ * the pull request as one no test can reach, and that is three answers rather than a
+ * number to meet.
+ *
+ * With one address missing, whole files of tests are skipped, and the code they
  * are the only cover for counts as uncovered — `framework-sql` alone takes the number from
  * 99% to 88%. Holding the same floor there would turn `npm run check` red on any machine
  * without a database, for a reason that is not a fault, and the first thing anybody would
@@ -125,7 +133,7 @@ export interface Floor {
  */
 export function coverageFloor(needs: readonly Needs[] = NEEDS): Floor {
   const gone = missing(needs);
-  if (gone.length === 0) return { percent: 90, why: "every address is there" };
+  if (gone.length === 0) return { percent: 100, why: "every address is there" };
   return {
     percent: 0,
     why: `no ${gone.map((one) => one.variable).join(", ")}, so whole files did not run`,

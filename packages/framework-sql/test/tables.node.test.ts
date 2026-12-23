@@ -5,13 +5,18 @@
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { readMigrations } from "../src/program/migrations.js";
 import { migrate } from "../src/program/runner.js";
 import { ask, folderOf, freshDatabase } from "./support/postgres.js";
 import { addressOf, verdictOn, whyItFailed } from "./support/needs.js";
 
 const SLOW = 60_000;
+
+// Every test here opens a database of its own and talks to a real Postgres, and the suite
+// runs many files at once. The limit is of the file, named once, so that a slow machine
+// does not turn into a test that seems to have found something.
+vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
 
 const contract: { tables: Record<string, Record<string, string>> } = JSON.parse(
   readFileSync(new URL("../../../contracts/tables.json", import.meta.url), "utf8"),

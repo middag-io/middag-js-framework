@@ -5,7 +5,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { isAppError } from "@middag-io/framework";
 import pg from "pg";
 import { readMigrations } from "../src/program/migrations.js";
@@ -17,6 +17,11 @@ import { addressOf, verdictOn, whyItFailed } from "./support/needs.js";
 
 /** A whole run of twenty pairs of runners takes longer than a test is given by default. */
 const SLOW = 120_000;
+
+// Every test here opens a database of its own and talks to a real Postgres, and the suite
+// runs many files at once. The limit is of the file, named once, so that a slow machine
+// does not turn into a test that seems to have found something.
+vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
 
 const address = addressOf("TEST_POSTGRES_URL");
 const verdict = verdictOn(address !== undefined, process.env["CI"] === "true");

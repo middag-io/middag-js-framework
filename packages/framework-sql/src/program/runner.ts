@@ -37,12 +37,21 @@ export interface AppliedMigration {
   readonly state: "started" | "done";
 }
 
-/** What a run did, or would do. */
+/** What a run did, or would do. The environment is absent until a name was written. */
 export interface MigrationReport {
   readonly applied: readonly MigrationFile[];
   readonly pending: readonly MigrationFile[];
   readonly already: readonly AppliedMigration[];
   readonly environment: string | undefined;
+}
+
+/**
+ * What a `migrate` that applied its files answers. The environment is a name and not
+ * `undefined`: the last thing such a run does is write it and read it back, and it fails
+ * when the two differ. A `--plan` answers the shape above, because it writes nothing.
+ */
+export interface MigrationDone extends MigrationReport {
+  readonly environment: string;
 }
 
 /** What the runner needs. The address never arrives as an argument of the program. */
@@ -70,7 +79,10 @@ type Client = pg.Client;
  * owner — never reaches a message. What the driver said stays in `cause`, which `toJSON`
  * of an `AppError` does not write.
  */
-function unreachable(cause: unknown): AppError {
+function unreachable(cause: unknown): unknown {
+  // Already named — a role at its limit of connections, say, which `connect` named when
+  // the second one was refused. Wrapping it again would say less than it already says.
+  if (isAppError(cause)) return cause;
   return new AppError({
     kind: "dependency_failed",
     code: "database_unavailable",
@@ -79,12 +91,37 @@ function unreachable(cause: unknown): AppError {
   });
 }
 
+/**
+ * Closes, and says nothing when closing is what failed. A connection that will not close
+ * has nothing left to tell the caller, who is already leaving or already failing; what
+ * must not happen is that it takes the place of the reason they are leaving.
+ *
+ * Exported because this is the one path of the runner that swallows a failure on purpose,
+ * and a path that swallows one is a path a test has to walk.
+ */
+export async function shut(client: { end: () => Promise<unknown> }): Promise<void> {
+  try {
+    await client.end();
+  } catch {
+    // On purpose: see above.
+  }
+}
+
+/** The same, for the `rollback` that follows a file that failed. */
+async function rollback(client: Client): Promise<void> {
+  try {
+    await client.query("rollback");
+  } catch {
+    // On purpose: the error of the file is the one worth having.
+  }
+}
+
 async function connect(url: string): Promise<Client> {
   const client = new pg.Client({ connectionString: url });
   try {
     await client.connect();
   } catch (cause) {
-    await client.end().catch(() => undefined);
+    await shut(client);
     throw unreachable(cause);
   }
   return client;
@@ -133,8 +170,8 @@ export async function reachesPostgresItself(url: string): Promise<boolean> {
   } catch (cause) {
     throw unreachable(cause);
   } finally {
-    await first.end().catch(() => undefined);
-    await second?.end().catch(() => undefined);
+    await shut(first);
+    if (second !== undefined) await shut(second);
   }
 }
 
@@ -357,7 +394,7 @@ async function apply(client: Client, file: MigrationFile): Promise<void> {
       await finish(client, file);
       await client.query("commit");
     } catch (cause) {
-      await client.query("rollback").catch(() => undefined);
+      await rollback(client);
       throw failed(file, cause);
     }
     return;
@@ -368,7 +405,7 @@ async function apply(client: Client, file: MigrationFile): Promise<void> {
     await write(client, file);
     await client.query("commit");
   } catch (cause) {
-    await client.query("rollback").catch(() => undefined);
+    await rollback(client);
     throw failed(file, cause);
   }
   try {
@@ -393,7 +430,7 @@ async function bootstrap(client: Client, ledger: MigrationFile): Promise<boolean
     await client.query("commit");
     return true;
   } catch (cause) {
-    await client.query("rollback").catch(() => undefined);
+    await rollback(client);
     // Another runner made it first. Only a runner with the lock turned off gets here, and
     // the claim this runner makes is that the ledger alone already holds: a race here
     // would make that claim false for the very first file.
@@ -424,16 +461,30 @@ function ledgerOf(framework: readonly MigrationFile[]): MigrationFile {
   return ledger;
 }
 
-/** Reads what a database is, and what is still to apply, and changes nothing. */
+/**
+ * Reads what a database is, and what is still to apply, and changes nothing.
+ *
+ * It refuses nothing, which is the difference between it and `migrate`. A file that
+ * changed, a number out of order, a row that says a file began and did not end: `status`
+ * is where somebody goes to find out that one of those happened, so it lists what is
+ * there and lets the reader see it. A `status` that refused to answer because the
+ * database is in a bad state would be a `status` that is quiet exactly when it is needed.
+ */
 export async function readState(options: RunnerOptions): Promise<MigrationReport> {
   const client = await connect(options.url);
   try {
     const already = (await readLedger(client)) ?? [];
+    const applied = new Set(already.map((row) => `${row.source}/${row.number}`));
     const files = [...options.framework, ...options.project];
     const environment = await readEnvironment(client);
-    return { applied: [], pending: pendingOf(files, already), already, environment };
+    return {
+      applied: [],
+      pending: files.filter((file) => !applied.has(`${file.source}/${file.number}`)),
+      already,
+      environment,
+    };
   } finally {
-    await client.end().catch(() => undefined);
+    await shut(client);
   }
 }
 
@@ -441,7 +492,11 @@ export async function readState(options: RunnerOptions): Promise<MigrationReport
  * Applies what is missing. The order is the files of the framework first, then those of
  * the project, each by its number.
  */
-export async function migrate(options: RunnerOptions): Promise<MigrationReport> {
+export async function migrate(options: RunnerOptions): Promise<MigrationReport | MigrationDone> {
+  // Before anything is opened: a folder of the framework that does not start with the
+  // ledger is refused here, where there is no connection yet to leave behind.
+  const ledger = ledgerOf(options.framework);
+
   if (!(await reachesPostgresItself(options.url))) {
     throw new AppError({
       kind: "not_configured",
@@ -454,7 +509,6 @@ export async function migrate(options: RunnerOptions): Promise<MigrationReport> 
   }
 
   const client = await connect(options.url);
-  const ledger = ledgerOf(options.framework);
   const files = [...options.framework, ...options.project];
   try {
     const held = options.lock === false ? undefined : await take(client, options.waitSeconds);
@@ -512,6 +566,6 @@ export async function migrate(options: RunnerOptions): Promise<MigrationReport> 
 
     return { applied, pending, already, environment };
   } finally {
-    await client.end().catch(() => undefined);
+    await shut(client);
   }
 }
