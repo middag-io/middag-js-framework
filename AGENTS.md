@@ -131,7 +131,7 @@ same way; `/// <reference lib="dom" />` names a library of TypeScript and is not
 | `packages/framework-sql/src/program` | the row below, and `node:crypto`, `node:fs`, `node:path`, `node:url`, `node:util` |
 | the rest of `packages/framework-sql` | `@middag-io/framework`, `kysely`, `pg`, `pg-cloudflare`                           |
 | `examples/service/src/domain`        | `@middag-io/framework`                                                            |
-| the rest of `examples/service/src`   | the two packages, `hono`, `zod`, `@hono/node-server`                              |
+| the rest of `examples/service/src`   | the three packages, `hono`, `zod`, `@hono/node-server`                            |
 
 `packages/framework-sql/src/program` is the program `framework-sql`, a runner a pipeline
 calls: it reads its arguments, its files and its environment from Node.js, and `bin.ts` is
