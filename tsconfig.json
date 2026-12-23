@@ -1,4 +1,8 @@
 {
   "files": [],
-  "references": [{ "path": "./packages/framework" }, { "path": "./packages/framework-hono" }]
+  "references": [
+    { "path": "./packages/framework" },
+    { "path": "./packages/framework-hono" },
+    { "path": "./packages/framework-sql" }
+  ]
 }
