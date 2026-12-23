@@ -7,15 +7,6 @@
  */
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-
-/**
- * Every file of this suite makes a database of its own, against one server, at the same
- * time. Making one is quick alone and is not under that load: the default of five seconds
- * is a limit on the machine and not on the code, and a hook that times out there reads
- * like a defect that is not one.
- */
-const SLOW = 60_000;
-vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
 import { verdictOn, whyItFailed } from "../../../packages/framework-sql/test/support/needs.js";
 import { freshDatabase } from "../../../packages/framework-sql/test/support/postgres.js";
 import { closePools, openPostgres } from "../../../packages/framework-sql/src/postgres.js";
@@ -23,6 +14,13 @@ import type { Notes } from "../src/domain/notes.js";
 import { memoryNotes } from "../src/data/memory.js";
 import { databaseNotes } from "../src/data/notes.js";
 import type { Tables } from "../src/data/notes.js";
+
+// Not this file's own doing: the suite grew with the second barrier, and closing a pool
+// and dropping a database under load no longer fits in the ten seconds a hook is given by
+// default. The limit is of the file, named once, so that a loaded machine does not read as
+// a test that found something.
+const SLOW = 60_000;
+vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
 
 const address = process.env["TEST_POSTGRES_URL"];
 const verdict = verdictOn(address !== undefined, process.env["CI"] === "true");
