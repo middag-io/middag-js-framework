@@ -2,7 +2,7 @@
  * The application behind HTTP. This is the only place that knows a status, and the same
  * `fetch` answers in Workers and in Node.js.
  */
-import { AppError, createContext, isAppError } from "@middag-io/framework";
+import { AppError, createContext, endContext, isAppError } from "@middag-io/framework";
 import type {
   Actor,
   Application,
@@ -74,6 +74,10 @@ type State = {
   maxBodyBytes: number;
   execution: unknown;
   built: Built;
+  /** The context of this request, once a route has one. */
+  context: Context | null;
+  /** What the request handed to the platform, and the end waits for. */
+  waiting: Promise<unknown>[];
 };
 
 /** The state of the request being answered, read by the handlers of Hono. */
@@ -316,6 +320,7 @@ export function createHttpApp<Bindings extends object, Config, App extends Built
       }
 
       context = contextOf(state, identity, signal);
+      state.context = context;
 
       if (typeof one.access === "function" && !(await one.access(context))) {
         alsoTell(state, context, one);
@@ -344,6 +349,7 @@ export function createHttpApp<Bindings extends object, Config, App extends Built
         context.log.log("error", "refused_failed", { error });
       }
     })();
+    state.waiting.push(telling);
     alsoWaitFor(state.execution, telling);
   }
 
@@ -449,6 +455,49 @@ export function createHttpApp<Bindings extends object, Config, App extends Built
     }
   }
 
+  /**
+   * Closes what the request opened, after the platform has what it was given to wait for.
+   *
+   * The order matters: a promise handed to `waitUntil()` is still running when the answer
+   * has gone out, and it may be using the very connection that is about to close. Closing
+   * first would take the ground from under it.
+   */
+  async function endTheContext(state: State): Promise<void> {
+    const context = state.context;
+    if (context === null) return;
+    if (state.waiting.length > 0) await Promise.allSettled(state.waiting);
+    await endContext(context);
+  }
+
+  /**
+   * The same answer, which ends its context when the last byte has gone out, or when the
+   * client left before it did.
+   *
+   * A body is not sent when the route returns: it is sent while the client reads it. Ending
+   * at the return would close a connection a stream is still reading from. So the body is
+   * passed through, and the end is what follows it — whether it ended or was cut short.
+   * With no body there is nothing to wait for.
+   */
+  function endingWith(answer: Response, state: State): Response {
+    if (state.context === null) return answer;
+    const ending = (): void => alsoWaitFor(state.execution, endTheContext(state));
+    const body = answer.body;
+    if (body === null) {
+      ending();
+      return answer;
+    }
+    const passing = new TransformStream<Uint8Array, Uint8Array>();
+    void body
+      .pipeTo(passing.writable)
+      .catch(() => undefined)
+      .finally(ending);
+    return new Response(passing.readable, {
+      status: answer.status,
+      statusText: answer.statusText,
+      headers: answer.headers,
+    });
+  }
+
   function headOf(answer: Response): Response {
     return new Response(null, {
       status: answer.status,
@@ -527,6 +576,8 @@ export function createHttpApp<Bindings extends object, Config, App extends Built
       maxBodyBytes,
       execution,
       built: ready.app,
+      context: null,
+      waiting: [],
     };
 
     // HEAD answers as the GET of the same path, with no body.
@@ -545,7 +596,7 @@ export function createHttpApp<Bindings extends object, Config, App extends Built
     ) {
       answer.headers.set("Cache-Control", "no-store");
     }
-    return request.method === "HEAD" ? headOf(answer) : answer;
+    return endingWith(request.method === "HEAD" ? headOf(answer) : answer, state);
   }
 
   return {

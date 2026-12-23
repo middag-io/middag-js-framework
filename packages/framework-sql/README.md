@@ -40,6 +40,96 @@ Postgres, `transaction`. This package re-exports from Kysely only what a project
 hand — `Generated`, `ColumnType`, `Selectable`, `Insertable`, `Updateable` and the tag `sql`
 — and the builder itself is reached by `database.query`.
 
+## From a Worker, through Hyperdrive
+
+A Worker has no pool of its own: a connection opened by one request cannot be counted on
+in the next. Hyperdrive keeps the connections near the database, so a Worker may open one
+for each request at a low cost, and the client is given the address of a binding and not
+the address of the database.
+
+> The Postgres client that uses this is being built, in
+> [middag-io/middag-js-framework#26](https://github.com/middag-io/middag-js-framework/issues/26).
+> What is already true is everything below: it is of Hyperdrive and of the database, and
+> not of this package.
+
+### The seven things to configure
+
+The commands are of `wrangler` 4.173.1, the version this repository pins. A newer one may
+spell a subcommand differently; where this already differs from what the documentation of
+Cloudflare shows, both forms are given.
+
+1. **The cache of queries off, in every configuration.** With it on, a read right after a
+   write shows the old row: measured, 39 of 40 times. With it off, 40 of 40 showed the new
+   one.
+
+   ```bash
+   wrangler hyperdrive create notes-app --connection-string="postgres://..." --caching-disabled
+   ```
+
+2. **The certificate of the database checked in full.** Upload the authority that signed
+   it — the public one of the provider, or your own — and ask for `verify-full`, which
+   checks the chain and the name. Write down who changes it when the provider rotates it:
+   a certificate nobody owns expires on a Sunday.
+
+   ```bash
+   wrangler cert upload certificate-authority --name notes-ca --ca-cert ./ca.pem
+   wrangler hyperdrive create notes-app \
+     --connection-string="postgres://..." --caching-disabled \
+     --sslmode verify-full --ca-certificate-id <uuid of the upload>
+   ```
+
+   The pinned `wrangler` names that subcommand `certificate-authority`; the documentation
+   of Cloudflare has shown it as `certificate-authority-chain`. The help of the `wrangler`
+   you have says which of the two it takes.
+
+3. **One configuration for each user of the database.** The application, the framework and
+   what reads across customers are three users with three sets of permissions, so they are
+   three Hyperdrive configurations and three bindings. One configuration shared by all
+   three gives every request the permissions of the widest of them.
+
+4. **The Worker near the database.** A transaction is several trips, and far from the
+   database each of them is paid: 22 and 31 ms at the median near it, 528 and 648 ms far
+   from it, for the same read and the same write.
+
+   ```jsonc
+   // wrangler.jsonc
+   { "placement": { "mode": "smart" } }
+   ```
+
+5. **The migrations by a direct path, from the pipeline, and never through Hyperdrive.** A
+   migration is long, holds locks, and must run once and in order; a pooled connection that
+   is handed back in the middle of that is a half-applied schema.
+
+6. **Who may connect.** A public database accepts only the addresses it needs, and a
+   private one is reached through a tunnel. The addresses Hyperdrive comes from are shared
+   by every customer of Cloudflare, so a list of addresses is not a password and never
+   replaces one. A new rule does not close the connections that are already open: close
+   them after making it, or the old ones outlive the rule.
+
+7. **How many connections fit.** Add the limit of every Hyperdrive configuration
+   (`--origin-connection-limit`), what the migrations open, and what the provider keeps for
+   itself; the sum stays under what the database accepts. A configuration that may open
+   more than its share takes the database down for the others, and the request that finds
+   no connection is the one that fails.
+
+### A connection that falls
+
+Hyperdrive answers `08006` when the database ends the connection, `transaction_timeout`
+among the reasons. A connection that is cut with nothing said — a tunnel that falls, a
+process that is killed, a proxy in between — carries no code at all. Measured in both
+runtimes, with the same client:
+
+| How the connection ends                                            | What the driver gives                                           |
+| ------------------------------------------------------------------ | --------------------------------------------------------------- |
+| An `ErrorResponse` of the protocol, which is what Hyperdrive sends | an error with the code `08006`                                  |
+| The socket is destroyed, with nothing said                         | an error with **no code**, `Connection terminated unexpectedly` |
+
+What the project sees does not depend on which of the two it was. What decides is the
+moment: before `COMMIT` was sent, the transaction was undone, and the answer is
+`database_timeout` when our own clock had passed its limit and `database_unavailable`
+when it had not; after `COMMIT` was sent and with no answer, it is `write_outcome_unknown`,
+because nobody knows whether it was written.
+
 ## The migrations, and the program that runs them
 
 `framework-sql` is the program of this package. It applies, on Postgres, the migrations of

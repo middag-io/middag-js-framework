@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 import { readMigrations } from "../src/program/migrations.js";
 import { migrate } from "../src/program/runner.js";
-import { ask, folderOf, freshDatabase, postgresAddress, requiredHere } from "./support/postgres.js";
+import { ask, folderOf, freshDatabase } from "./support/postgres.js";
+import { addressOf, verdictOn, whyItFailed } from "./support/needs.js";
 
 const SLOW = 60_000;
 
@@ -18,8 +19,16 @@ const contract: { tables: Record<string, Record<string, string>> } = JSON.parse(
 
 const FRAMEWORK = fileURLToPath(new URL("../migrations/postgres", import.meta.url));
 
-const address = postgresAddress();
-if (address === undefined) requiredHere("TEST_POSTGRES_URL", "tables.node.test.ts");
+const address = addressOf("TEST_POSTGRES_URL");
+const verdict = verdictOn(address !== undefined, process.env["CI"] === "true");
+
+// Asked by the file, because only the file knows it was collected: a job that runs
+// another package alone has no database and is not a job that is wrong.
+test("in CI there is a database to run against", () => {
+  expect(verdict === "fail" ? whyItFailed("TEST_POSTGRES_URL") : "there is one").toBe(
+    "there is one",
+  );
+});
 
 const dropped: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -40,7 +49,7 @@ async function migrated(): Promise<string> {
   return made.url;
 }
 
-describe.skipIf(address === undefined)("the tables of the framework", () => {
+describe.skipIf(verdict !== "run")("the tables of the framework", () => {
   test(
     "are the ones the contract names, with the columns it names",
     async () => {

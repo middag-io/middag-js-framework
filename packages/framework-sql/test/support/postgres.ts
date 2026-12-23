@@ -7,26 +7,13 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
-
-/** The address of the Postgres the tests run against, or nothing. */
-export function postgresAddress(): string | undefined {
-  const url = process.env["TEST_POSTGRES_URL"];
-  return url === undefined || url === "" ? undefined : url;
-}
-
-/** In the CI a missing address is a failure, and anywhere else it is a file not run. */
-export function requiredHere(what: string, file: string): never | void {
-  if (process.env["CI"] !== undefined) {
-    throw new Error(`${file} needs ${what}, and in the CI that is a failure, not a skip.`);
-  }
-  console.log(`skipped ${file}: it needs ${what}.`);
-}
+import { addressOf } from "./needs.js";
 
 let made = 0;
 
 /** A database of its own, dropped at the end of the test that asked for it. */
 export async function freshDatabase(): Promise<{ url: string; drop: () => Promise<void> }> {
-  const admin = postgresAddress() as string;
+  const admin = addressOf("TEST_POSTGRES_URL") as string;
   const name = `framework_sql_${process.pid}_${made++}`;
   const client = new pg.Client({ connectionString: admin });
   await client.connect();
@@ -115,7 +102,7 @@ function docker(args: readonly string[]): string {
 export async function pgBouncer(
   mode: "transaction" | "session",
 ): Promise<{ url: string; stop: () => void }> {
-  const upstream = new URL(postgresAddress() as string);
+  const upstream = new URL(addressOf("TEST_POSTGRES_URL") as string);
   const folder = mkdtempSync(join(tmpdir(), "pgbouncer-"));
   const loopback = upstream.hostname === "127.0.0.1" || upstream.hostname === "localhost";
   const host = loopback ? "host.docker.internal" : upstream.hostname;

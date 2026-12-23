@@ -12,20 +12,22 @@ import { readMigrations } from "../src/program/migrations.js";
 import type { MigrationFile } from "../src/program/migrations.js";
 import { LOCK, migrate, readState } from "../src/program/runner.js";
 import type { RunnerOptions } from "../src/program/runner.js";
-import {
-  ask,
-  folderOf,
-  freshDatabase,
-  postgresAddress,
-  requiredHere,
-  tablesOf,
-} from "./support/postgres.js";
+import { ask, folderOf, freshDatabase, tablesOf } from "./support/postgres.js";
+import { addressOf, verdictOn, whyItFailed } from "./support/needs.js";
 
 /** A whole run of twenty pairs of runners takes longer than a test is given by default. */
 const SLOW = 120_000;
 
-const address = postgresAddress();
-if (address === undefined) requiredHere("TEST_POSTGRES_URL", "migrations.node.test.ts");
+const address = addressOf("TEST_POSTGRES_URL");
+const verdict = verdictOn(address !== undefined, process.env["CI"] === "true");
+
+// Asked by the file, because only the file knows it was collected: a job that runs
+// another package alone has no database and is not a job that is wrong.
+test("in CI there is a database to run against", () => {
+  expect(verdict === "fail" ? whyItFailed("TEST_POSTGRES_URL") : "there is one").toBe(
+    "there is one",
+  );
+});
 
 const FRAMEWORK = fileURLToPath(new URL("../migrations/postgres", import.meta.url));
 
@@ -66,7 +68,7 @@ async function database(): Promise<string> {
   return made.url;
 }
 
-describe.skipIf(address === undefined)("the runner", () => {
+describe.skipIf(verdict !== "run")("the runner", () => {
   test("an empty database ends with the tables of the framework and of the project", async () => {
     const url = await database();
     const dir = folderOf({ "0001_customer.sql": "create table customer (id bigint primary key);" });

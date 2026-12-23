@@ -11,15 +11,8 @@ import { isAppError } from "@middag-io/framework";
 import pg from "pg";
 import { readMigrations } from "../src/program/migrations.js";
 import { LOCK, migrate, reachesPostgresItself } from "../src/program/runner.js";
-import {
-  folderOf,
-  freshDatabase,
-  hasDocker,
-  pgBouncer,
-  postgresAddress,
-  requiredHere,
-  tablesOf,
-} from "./support/postgres.js";
+import { folderOf, freshDatabase, hasDocker, pgBouncer, tablesOf } from "./support/postgres.js";
+import { addressOf, verdictOn, whyItFailed } from "./support/needs.js";
 import { fileURLToPath } from "node:url";
 
 /** Starting a pool and waiting for it to answer takes longer than a test is given. */
@@ -27,10 +20,27 @@ const SLOW = 120_000;
 
 const FRAMEWORK = fileURLToPath(new URL("../migrations/postgres", import.meta.url));
 
-const address = postgresAddress();
+const address = addressOf("TEST_POSTGRES_URL");
+const verdict = verdictOn(address !== undefined, process.env["CI"] === "true");
 const docker = hasDocker();
-if (address === undefined) requiredHere("TEST_POSTGRES_URL", "pool.node.test.ts");
-else if (!docker) requiredHere("a docker to start a PgBouncer with", "pool.node.test.ts");
+const inCI = process.env["CI"] === "true";
+
+// Asked by the file, because only the file knows it was collected.
+test("in CI there is a database to run against", () => {
+  expect(verdict === "fail" ? whyItFailed("TEST_POSTGRES_URL") : "there is one").toBe(
+    "there is one",
+  );
+});
+
+// And a docker, because what this file has to prove is what a real pool does to a
+// session, and nothing written here could stand in for that.
+test("in CI there is a docker to start a pool with", () => {
+  expect(
+    inCI && !docker
+      ? "there is no docker here, and the pool this file needs cannot be started"
+      : "there is one",
+  ).toBe("there is one");
+});
 
 const stopped: (() => void)[] = [];
 const dropped: (() => Promise<void>)[] = [];
@@ -54,7 +64,7 @@ async function through(mode: "transaction" | "session", database: string): Promi
   return url.toString();
 }
 
-describe.skipIf(address === undefined || !docker)("the address of the runner", () => {
+describe.skipIf(verdict !== "run" || !docker)("the address of the runner", () => {
   test(
     "Postgres itself is reached, and accepted",
     async () => {

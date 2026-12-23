@@ -36,6 +36,7 @@
     "body_too_large",
     "config_invalid",
     "content_type_invalid",
+    "context_ended",
     "correlation_id_invalid",
     "database_owner_url_missing",
     "database_unavailable",

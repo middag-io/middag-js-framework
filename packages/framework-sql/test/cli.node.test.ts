@@ -9,12 +9,21 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 import { addToD1, environmentSql, main } from "../src/program/cli.js";
 import type { Console } from "../src/program/cli.js";
-import { ask, folderOf, freshDatabase, postgresAddress, requiredHere } from "./support/postgres.js";
+import { ask, folderOf, freshDatabase } from "./support/postgres.js";
+import { addressOf, verdictOn, whyItFailed } from "./support/needs.js";
 
 const SLOW = 60_000;
 
-const address = postgresAddress();
-if (address === undefined) requiredHere("TEST_POSTGRES_URL", "cli.node.test.ts");
+const address = addressOf("TEST_POSTGRES_URL");
+const verdict = verdictOn(address !== undefined, process.env["CI"] === "true");
+
+// Asked by the file, because only the file knows it was collected: a job that runs
+// another package alone has no database and is not a job that is wrong.
+test("in CI there is a database to run against", () => {
+  expect(verdict === "fail" ? whyItFailed("TEST_POSTGRES_URL") : "there is one").toBe(
+    "there is one",
+  );
+});
 
 function said(): Console & { out: (line: string) => void; lines: string[]; errors: string[] } {
   const lines: string[] = [];
@@ -134,7 +143,7 @@ describe("add-d1", () => {
   });
 });
 
-describe.skipIf(address === undefined)("the program, against a database", () => {
+describe.skipIf(verdict !== "run")("the program, against a database", () => {
   test(
     "migrate says what it applied, and --plan says what it would",
     async () => {
