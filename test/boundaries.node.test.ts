@@ -71,13 +71,17 @@ test("a tree with only allowed imports passes", () => {
 test("a workspace with no row in the table is refused", () => {
   // The table is a list, so a package added later is guarded only if somebody remembers
   // it. Reading the folders is what turns forgetting into a red build.
+  //
+  // The name here is one the repository will never have. An earlier version of this test
+  // used `framework-sql`, the package that was expected next, and the day it was added the
+  // test went red for the one reason that is not a finding: the row was there.
   const root = treeOf({
-    "packages/framework-sql/src/index.ts":
+    "packages/framework-second/src/index.ts":
       'import { Kysely } from "kysely";\nexport const a = Kysely;\n',
   });
   const findings = checkBoundaries(root) as Finding[];
   expect(findings).toHaveLength(1);
-  expect(findings[0]?.file).toBe("packages/framework-sql");
+  expect(findings[0]?.file).toBe("packages/framework-second");
   expect(findings[0]?.reason).toContain("no row in the table");
 });
 
