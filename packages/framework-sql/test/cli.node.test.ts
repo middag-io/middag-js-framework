@@ -6,13 +6,18 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { addToD1, environmentSql, main } from "../src/program/cli.js";
 import type { Console } from "../src/program/cli.js";
 import { ask, folderOf, freshDatabase } from "./support/postgres.js";
 import { addressOf, verdictOn, whyItFailed } from "./support/needs.js";
 
 const SLOW = 60_000;
+
+// Every test here opens a database of its own and talks to a real Postgres, and the suite
+// runs many files at once. The limit is of the file, named once, so that a slow machine
+// does not turn into a test that seems to have found something.
+vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
 
 const address = addressOf("TEST_POSTGRES_URL");
 const verdict = verdictOn(address !== undefined, process.env["CI"] === "true");
@@ -93,6 +98,52 @@ describe("the program, before it opens anything", () => {
     expect(sql).toContain("insert into framework_environment");
     expect(sql).toContain("'staging'");
     expect(sql).toContain("where not exists (select 1 from framework_environment)");
+  });
+
+  test("a folder of migrations that is a file is said by its code, not read as empty", async () => {
+    // An empty folder and a folder that cannot be read answer the same to a reader that
+    // only catches "it is not there", and they are not the same thing at all.
+    const folder = folderOf({ "0001_one.sql": "select 1" });
+    const heard = said();
+    expect(
+      await main(
+        ["migrate", "--environment", "test", "--dir", join(folder, "0001_one.sql")],
+        heard,
+        {
+          DATABASE_OWNER_URL: "postgres://nobody@127.0.0.1:1/none",
+        },
+      ),
+    ).toBe(1);
+    expect(heard.errors.join("\n")).toContain("migration_folder_unreadable");
+  });
+
+  test("an error this program did not name is not turned into a code of its own", async () => {
+    // Exit 1 with a code means "refused, and here is why". Anything else is a fault, and
+    // a fault that leaves by the same door as a refusal is a fault nobody will look for.
+    const breaks = {
+      out: () => {
+        throw new TypeError("the place this writes to is gone");
+      },
+      err: () => undefined,
+    };
+    // A command whose work is inside the part that catches, so that what is under test
+    // is the catching and not the order of the lines.
+    await expect(main(["environment-d1", "--environment", "staging"], breaks, {})).rejects.toThrow(
+      "the place this writes to is gone",
+    );
+  });
+
+  test("environment-d1 writes its SQL and leaves with 0", async () => {
+    const heard = said();
+    expect(await main(["environment-d1", "--environment", "staging"], heard, {})).toBe(0);
+    expect(heard.lines.join("\n")).toContain("'staging'");
+  });
+
+  test("add-d1 through the program copies into the folder it was given", async () => {
+    const folder = folderOf({});
+    const heard = said();
+    expect(await main(["add-d1", "--dir", folder], heard, {})).toBe(0);
+    expect(readdirSync(folder)).toEqual(["0001_framework_environment.sql"]);
   });
 
   test("add-d1 without a folder is refused", async () => {
@@ -200,6 +251,59 @@ describe.skipIf(verdict !== "run")("the program, against a database", () => {
         }),
       ).toBe(1);
       expect(heard.errors.join("\n")).toContain("wait_invalid");
+    },
+    SLOW,
+  );
+
+  test(
+    "status says what is missing, what began and did not end, and when there is no name yet",
+    async () => {
+      const url = await database();
+      const dir = folderOf({ "0001_customer.sql": "create table customer (id bigint);" });
+      const environment = { DATABASE_OWNER_URL: url };
+
+      // Before anything: no name, and three files missing.
+      const empty = said();
+      expect(await main(["status", "--dir", dir], empty, environment)).toBe(0);
+      expect(empty.lines.join("\n")).toContain("environment    (none written yet)");
+      expect(empty.lines.join("\n")).toContain("missing        project 0001_customer.sql");
+
+      // A file that runs alone and fails leaves a row that says it began, and `status` is
+      // where somebody finds out, so it has to say that and not list it as applied.
+      const alone = folderOf({ "0001_alone.sql": "-- no-transaction\nselect 1 / 0;" });
+      await main(["migrate", "--environment", "test", "--dir", alone], said(), environment);
+      const begun = said();
+      expect(await main(["status", "--dir", alone], begun, environment)).toBe(0);
+      expect(begun.lines.join("\n")).toContain("(started, and did not end)");
+    },
+    SLOW,
+  );
+
+  test(
+    "a second run says there is nothing to apply, and --plan says so too",
+    async () => {
+      const url = await database();
+      const dir = folderOf({ "0001_customer.sql": "create table customer (id bigint);" });
+      const environment = { DATABASE_OWNER_URL: url };
+
+      // `--wait` is read here, with a number it accepts.
+      await main(
+        ["migrate", "--environment", "test", "--dir", dir, "--wait", "5"],
+        said(),
+        environment,
+      );
+
+      const again = said();
+      expect(
+        await main(["migrate", "--environment", "test", "--dir", dir], again, environment),
+      ).toBe(0);
+      expect(again.lines.join("\n")).toContain("nothing to apply");
+
+      const plan = said();
+      expect(
+        await main(["migrate", "--environment", "test", "--dir", dir, "--plan"], plan, environment),
+      ).toBe(0);
+      expect(plan.lines.join("\n")).toContain("nothing to apply");
     },
     SLOW,
   );

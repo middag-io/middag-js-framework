@@ -157,7 +157,8 @@ read by nobody, and the script does not say so: that is its one limit.
   so that the coverage counts what the tests run. A test of one package reads the `dist/` of
   the other, so `npm test` runs `tsc -b` first.
 - Coverage is Istanbul, because V8 coverage does not work in the Workers runtime. The floor
-  is 90% over `packages/*/src`.
+  is 100% over `packages/*/src` when every address is there, and the run that has no
+  database says so by name and relaxes it.
 
 ## Versions
 

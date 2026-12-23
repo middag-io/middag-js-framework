@@ -110,7 +110,7 @@ describe("the floor of the coverage", () => {
     process.env[POSTGRES.variable] = "postgres://somewhere/one";
     process.env[OTHER.variable] = "postgres://somewhere/two";
     expect(coverageFloor([POSTGRES, OTHER])).toEqual({
-      percent: 90,
+      percent: 100,
       why: "every address is there",
     });
   });
