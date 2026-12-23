@@ -15,10 +15,8 @@ import {
   SqliteQueryCompiler,
   type Compilable,
   type CompiledQuery,
-  type DatabaseConnection,
   type Driver,
   type InferResult,
-  type QueryResult,
 } from "kysely";
 import type { Database, Statement, StoreOptions } from "./client.js";
 import { heldStep, stepOf } from "./statements.js";
@@ -40,10 +38,13 @@ export interface D1Prepared {
   all(): Promise<D1Answer>;
 }
 
-/** What D1 answers. Only the rows and the count of what changed are read here. */
+/**
+ * What D1 answers. Only the rows are read: how many rows a write changed is asked of
+ * `changes()` inside the batch itself, by the guard of `expectRows()`, where the answer
+ * still belongs to the statement before it.
+ */
 export interface D1Answer {
   readonly results: readonly unknown[];
-  readonly meta: { readonly changes?: number };
 }
 
 /** What `openD1` needs: the options every store has, and the binding itself. */
@@ -91,14 +92,7 @@ export function openD1<Tables>(options: D1Options): OpenedD1<Tables> {
   // The identity of this client, which is what tells its steps from another's.
   const client: object = {};
 
-  const kysely = new Kysely<Tables>({
-    dialect: {
-      createAdapter: () => new SqliteAdapter(),
-      createDriver: () => driverOf(binding, timeoutMs),
-      createIntrospector: (database: Kysely<unknown>) => new SqliteIntrospector(database),
-      createQueryCompiler: () => new SqliteQueryCompiler(),
-    },
-  });
+  const kysely = compilerOf<Tables>();
 
   const database: Database<Tables> = {
     query: kysely,
@@ -292,50 +286,49 @@ function saying(error: unknown): string {
   return cause instanceof Error ? `${error.message}\n${cause.message}` : error.message;
 }
 
-/** The driver of the dialect: `prepare`, `bind` and `batch`, and no transaction of its own. */
-function driverOf(binding: D1Binding, timeoutMs: number): Driver {
-  const connection: DatabaseConnection = {
-    async executeQuery<R>(compiled: CompiledQuery): Promise<QueryResult<R>> {
-      const answer = await answered(
-        () => bound(binding, compiled).all(),
-        changes(compiled),
-        timeoutMs,
-        NO_CODES,
-      );
-      const rows = answer.results as R[];
-      const count = answer.meta.changes;
-      return count === undefined ? { rows } : { rows, numAffectedRows: BigInt(count) };
+/**
+ * A Kysely that only ever compiles.
+ *
+ * Every builder Kysely hands back carries an `execute()` of its own. Wired to a driver
+ * that runs, `database.query.selectFrom("orders").execute()` runs — and runs **outside**
+ * `run()` and `atomic()`, which is outside the undoing of a batch and, from
+ * `middag-io/middag-js-framework#15`, outside the filter by customer. On D1 that filter is
+ * the only barrier there is: no policy of the database stands behind it. One door that
+ * works and one that quietly does less is worse than no door, because the one that does
+ * less is the shorter thing to write.
+ *
+ * So the dialect here is what teaches Kysely to write SQLite, and nothing that runs it.
+ * `run()` and `atomic()` take the compiled SQL and send it themselves.
+ */
+function compilerOf<Tables>(): Kysely<Tables> {
+  return new Kysely<Tables>({
+    dialect: {
+      createAdapter: () => new SqliteAdapter(),
+      createDriver: refusesToRun,
+      createIntrospector: (database: Kysely<unknown>) => new SqliteIntrospector(database),
+      createQueryCompiler: () => new SqliteQueryCompiler(),
     },
-    streamQuery<R>(): AsyncIterableIterator<QueryResult<R>> {
-      throw new AppError({
-        kind: "unsupported",
-        code: "stream_unsupported",
-        message: "D1 answers a query whole, so a query is not read in parts.",
-      });
-    },
-  };
-
-  // One refusal behind the three doors of a transaction: there is one reason, and a reader
-  // who finds it at any of them finds the same one.
-  const refuse = (): Promise<never> => Promise.reject(noTransaction());
-
-  return {
-    init: () => Promise.resolve(),
-    acquireConnection: () => Promise.resolve(connection),
-    beginTransaction: refuse,
-    commitTransaction: refuse,
-    rollbackTransaction: refuse,
-    releaseConnection: () => Promise.resolve(),
-    // D1 is a binding of the runtime: this client opened nothing of its own to close.
-    destroy: () => Promise.resolve(),
-  };
+  });
 }
 
-/** D1 has no open transaction, and `atomic()` is the way to say all or nothing. */
-function noTransaction(): AppError {
-  return new AppError({
-    kind: "unsupported",
-    code: "transaction_unsupported",
-    message: "D1 has no open transaction: what is all or nothing goes in one atomic().",
-  });
+/** The driver of that dialect, which answers the same thing to everything that runs. */
+function refusesToRun(): Driver {
+  const refuses = async (): Promise<never> => {
+    throw new AppError({
+      kind: "internal",
+      code: "query_not_run_here",
+      // D1 has no open transaction, so what is named here is what there is to write.
+      message: "A query is run by run() or atomic(), and never by execute().",
+    });
+  };
+  const nothing = async (): Promise<void> => {};
+  return {
+    init: nothing,
+    acquireConnection: refuses,
+    beginTransaction: refuses,
+    commitTransaction: refuses,
+    rollbackTransaction: refuses,
+    releaseConnection: nothing,
+    destroy: nothing,
+  };
 }

@@ -49,7 +49,7 @@ function binding(
   };
 }
 
-const EMPTY: D1Answer = { results: [], meta: {} };
+const EMPTY: D1Answer = { results: [] };
 
 /** A binding that answers nothing and complains about nothing. */
 function quiet(): { database: D1Binding; asked: Asked } {
@@ -188,9 +188,6 @@ test("a step that is not an object at all is refused the same way", async () => 
 test("closing the client closes nothing, because it opened nothing", async () => {
   const { database } = opened(quiet().database);
   const kysely = database.query as Kysely<Tables>;
-  // A query by the way of Kysely first: the driver is started when one goes through it,
-  // and what was never started is never closed either.
-  await kysely.selectFrom("orders").select("id").execute();
 
   await expect(kysely.destroy()).resolves.toBeUndefined();
 });
@@ -346,47 +343,38 @@ test("a query that fails after the limit has gone is a failure nobody is told ab
   await new Promise((resolve) => setTimeout(resolve, 40));
 });
 
-test("the rows of a read come back, and the count of a write comes from the database", async () => {
+test("the rows of a read come back as the database gave them", async () => {
   const { database } = opened(
-    binding(() => Promise.resolve({ results: [{ id: 1, amount: 2 }], meta: { changes: 3 } }))
-      .database,
+    binding(() => Promise.resolve({ results: [{ id: 1, amount: 2 }] })).database,
   );
 
   expect(await database.run(database.query.selectFrom("orders").selectAll())).toEqual([
     { id: 1, amount: 2 },
   ]);
-
-  const written = await database.query.updateTable("orders").set({ amount: 1 }).executeTakeFirst();
-  expect(written.numUpdatedRows).toBe(3n);
 });
 
-test("a database that counts nothing leaves the count out instead of saying zero", async () => {
-  const { database } = opened(quiet().database);
-
-  const written = await database.query.updateTable("orders").set({ amount: 1 }).executeTakeFirst();
-
-  expect(written.numUpdatedRows).toBe(0n);
-});
-
-test("the transaction of Kysely is refused at run time, as the type refuses it before", async () => {
-  const { database } = opened(quiet().database);
+test("the transaction of Kysely runs nothing, as the type refuses it before", async () => {
+  const { database: d1, asked } = quiet();
+  const { database } = opened(d1);
   const kysely = database.query as Kysely<Tables>;
 
   const error = await refused(kysely.transaction().execute(async () => 1));
 
-  expect(error.kind).toBe("unsupported");
-  expect(error.code).toBe("transaction_unsupported");
+  expect(error.kind).toBe("internal");
+  expect(error.code).toBe("query_not_run_here");
+  expect(asked.prepared).toEqual([]);
 });
 
-test("a query is answered whole, and never read in parts", async () => {
-  const { database } = opened(quiet().database);
+test("and neither does a query asked for in parts", async () => {
+  const { database: d1, asked } = quiet();
+  const { database } = opened(d1);
   const kysely = database.query as Kysely<Tables>;
 
   const stream = kysely.selectFrom("orders").selectAll().stream();
   const error = await refused(stream.next());
 
-  expect(error.kind).toBe("unsupported");
-  expect(error.code).toBe("stream_unsupported");
+  expect(error.code).toBe("query_not_run_here");
+  expect(asked.prepared).toEqual([]);
 });
 
 test("the check of health fails with the database, and says nothing of it", async () => {

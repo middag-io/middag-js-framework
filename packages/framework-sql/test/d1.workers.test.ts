@@ -278,22 +278,53 @@ test("run reads rows, and writes with no rows to read", async () => {
   expect((await orders()).length).toBe(4);
 });
 
-test("a query built by Kysely and run by Kysely goes the same way, and counts its rows", async () => {
+// Every builder Kysely hands back carries an `execute()` of its own. Wired to a driver
+// that runs, it runs — outside `run()` and `atomic()`, so outside the undoing of a batch
+// and, from #15, outside the filter by customer, which on D1 is the only barrier there is.
+// Measured against this client before the door was shut: `selectAll().execute()` read two
+// rows, and an `updateTable(...).executeTakeFirst()` wrote two.
+test("a query run by execute() is refused, and says what to write instead", async () => {
   const { database } = opened();
-  const answer = await database.query
-    .updateTable("orders")
-    .set({ amount: 1 })
-    .where("id", ">", 1)
-    .executeTakeFirst();
 
-  expect(answer.numUpdatedRows).toBe(2n);
+  const error = await refused(database.query.selectFrom("orders").selectAll().execute());
+
+  expect(error.kind).toBe("internal");
+  expect(error.code).toBe("query_not_run_here");
+  expect(error.message).toContain("run()");
 });
 
-test("the dialect reads the schema of SQLite, which is what the migrations will ask", async () => {
+test("and nothing of a write by execute() reached the database", async () => {
   const { database } = opened();
-  const tables = await (database.query as Kysely<Tables>).introspection.getTables();
 
-  expect(tables.map((table) => table.name).sort()).toEqual(["lines", "orders"]);
+  await refused(
+    database.query
+      .insertInto("orders")
+      .values({ id: 9, amount: 90, tag: "i", customer: "c9" })
+      .execute(),
+  );
+
+  expect(await orders()).toEqual(UNTOUCHED);
+});
+
+test("a project that casts its way back to the whole Kysely still runs nothing", async () => {
+  // `database.query` is a `Pick`, which is a type and not a lock. Somebody will cast. The
+  // door is shut under the types and not by them, so the cast buys nothing.
+  const { database } = opened();
+  const whole = database.query as Kysely<Tables>;
+
+  const error = await refused(whole.introspection.getTables());
+
+  expect(error.code).toBe("query_not_run_here");
+});
+
+test("but the same query compiles, and run() sends it", async () => {
+  const { database } = opened();
+
+  const read = await database.run(
+    database.query.selectFrom("orders").select(["id", "amount"]).orderBy("id"),
+  );
+
+  expect(read).toEqual(UNTOUCHED);
 });
 
 test("the check of health asks the database and passes", async () => {
