@@ -27,6 +27,7 @@ export const AREAS = [
     allow: [
       "@middag-io/framework",
       "@middag-io/framework-hono",
+      "@middag-io/framework-sql",
       "hono",
       "zod",
       "@hono/node-server",
