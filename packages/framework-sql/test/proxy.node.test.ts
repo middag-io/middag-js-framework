@@ -12,13 +12,11 @@ import { connect } from "node:net";
 import { afterEach, expect, test } from "vitest";
 import { findingOf, findingsIn } from "./support/session.js";
 import { errorResponse, watchPostgres } from "./support/proxy.js";
-import { throughProxy } from "./support/where.js";
+import { OWN_PORTS, throughProxy } from "./support/where.js";
 import type { Watching } from "./support/proxy.js";
 import { Wire } from "./support/wire.js";
 
-const PROXY = 55461;
-const CONTROL = 55462;
-const FAR = 55463;
+const { proxy: PROXY, control: CONTROL, far: FAR } = OWN_PORTS;
 
 const toClose: (() => Promise<void>)[] = [];
 
