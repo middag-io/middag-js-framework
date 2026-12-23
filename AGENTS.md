@@ -129,8 +129,7 @@ same way; `/// <reference lib="dom" />` names a library of TypeScript and is not
 | the rest of `packages/framework`     | `@standard-schema/spec`                                                           |
 | `packages/framework-hono`            | `@middag-io/framework`, `hono`, `@standard-schema/spec`                           |
 | `packages/framework-sql/src/program` | the row below, and `node:crypto`, `node:fs`, `node:path`, `node:url`, `node:util` |
-| the rest of `packages/framework-sql` | `@middag-io/framework`, `kysely`, `pg`                                            |
-| `packages/framework-sql`             | `@middag-io/framework`, `kysely`, `pg`                                            |
+| the rest of `packages/framework-sql` | `@middag-io/framework`, `kysely`, `pg`, `pg-cloudflare`                           |
 | `examples/service/src/domain`        | `@middag-io/framework`                                                            |
 | the rest of `examples/service/src`   | the two packages, `hono`, `zod`, `@hono/node-server`                              |
 

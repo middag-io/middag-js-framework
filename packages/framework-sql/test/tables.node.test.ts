@@ -86,7 +86,11 @@ describe.skipIf(verdict !== "run")("the tables of the framework", () => {
   );
 
   test("the contract names something, so that agreeing with it means something", () => {
-    expect(Object.keys(contract.tables)).toEqual(["framework_environment", "framework_migration"]);
+    expect(Object.keys(contract.tables)).toEqual([
+      "framework_customer_access",
+      "framework_environment",
+      "framework_migration",
+    ]);
     for (const columns of Object.values(contract.tables)) {
       expect(Object.keys(columns).length).toBeGreaterThan(0);
     }

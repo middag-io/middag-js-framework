@@ -9,4 +9,8 @@
  */
 declare module "cloudflare:test" {
   export const env: Record<string, unknown>;
+  /** The Worker of `main`, reached by a real request of the runtime. */
+  export const SELF: {
+    fetch(input: string | Request, init?: RequestInit): Promise<Response>;
+  };
 }

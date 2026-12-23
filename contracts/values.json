@@ -33,6 +33,8 @@
     }
   },
   "codes": [
+    "access_list_too_long",
+    "access_person_missing",
     "body_too_large",
     "code_invalid",
     "config_invalid",
@@ -43,6 +45,7 @@
     "database_owner_url_missing",
     "database_permission_denied",
     "database_timeout",
+    "database_timeout_too_long",
     "database_unavailable",
     "database_user_unsafe",
     "dir_missing",
@@ -86,6 +89,7 @@
     "start_failed",
     "statement_unknown",
     "transaction_ended",
+    "transaction_open",
     "unauthorized",
     "validation_error",
     "wait_invalid",

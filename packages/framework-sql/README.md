@@ -61,10 +61,42 @@ in the next. Hyperdrive keeps the connections near the database, so a Worker may
 for each request at a low cost, and the client is given the address of a binding and not
 the address of the database.
 
-> The Postgres client that uses this is being built, in
-> [middag-io/middag-js-framework#26](https://github.com/middag-io/middag-js-framework/issues/26).
-> What is already true is everything below: it is of Hyperdrive and of the database, and
-> not of this package.
+### One connection for each request, and only one
+
+In a Worker the connection belongs to the `Context` of the request: it is opened at the
+first query of that context, used by every query after it, and closed when the context
+ends. Two queries of one context therefore **wait for each other**, and the wait counts
+against the limit of whichever is waiting. From Node.js nothing of this applies: the pool
+answers each query with a connection of its own.
+
+A call that has no context — the check at the start, and whatever runs before a request
+exists — opens a connection of its own and closes it before it answers. There is nothing
+to hang it on, and a connection nobody closes lives as long as the isolate does.
+
+With three users of the database, one request holds up to three connections, one for each
+address. That is the number to put beside the limit of connections of the Worker and of
+the database.
+
+### The client of the outside, used inside a transaction
+
+The mistake is easy to make and reads the same in both runtimes:
+
+```ts
+await database.transaction(async (tx) => {
+  await tx.run(/* … */);
+  await database.run(/* … */); // the client of the outside, by mistake
+});
+```
+
+**It does not end the same way.**
+
+| Runtime  | What happens                                                                                                                                                                                                                                                                                                 |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A Worker | The second query asks for the connection the transaction is holding, so it waits for itself. The transaction began first, so its limit ends first: it is undone with `database_timeout`, and the query that was waiting never runs — it is refused with `transaction_open` (`internal`). Nothing is written. |
+| Node.js  | The pool hands out a second connection, so the query does not wait — and it runs **outside** the transaction. When the transaction is undone, that row stays.                                                                                                                                                |
+
+The row that stays in Node.js is the reason this is written down rather than left to be
+discovered: the two endings are different, and only one of them is loud.
 
 ### The seven things to configure
 

@@ -11,12 +11,16 @@ import { Kysely, PostgresAdapter, PostgresIntrospector, PostgresQueryCompiler } 
 import type { Compilable, CompiledQuery, Driver, InferResult } from "kysely";
 import { Pool } from "pg";
 import type { PoolClient } from "pg";
+import type { Context } from "@middag-io/framework";
 import { AppError } from "@middag-io/framework";
 import type { HealthCheck, HealthStatus } from "@middag-io/framework";
 import type { Database, PostgresDatabase, Statement, StoreOptions } from "./client.js";
+import { ofContext, onePerCall } from "./lending.js";
+import type { Closes, Ended, Lends, Lent, Talks } from "./lending.js";
 import { failureOf } from "./failures.js";
 import type { When } from "./failures.js";
 import { heldStep, stepOf } from "./statements.js";
+import { inWorker, openThroughHyperdrive, refuseLongLimit } from "./worker.js";
 
 /** One `Pool` for each address in the process, as middag-io/middag-js-framework#13 asks. */
 const pools = new Map<string, Pool>();
@@ -120,8 +124,8 @@ interface Doing {
  * exactly when a transaction is slowest, and a limit that started counting after the wait
  * would never notice.
  */
-async function inOneTransaction<T>(
-  pool: Pool,
+export async function inOneTransaction<T>(
+  lends: Lends,
   options: StoreOptions,
   work: (send: Send, doom: (error: unknown) => void) => Promise<T>,
   now: () => number = Date.now,
@@ -129,16 +133,20 @@ async function inOneTransaction<T>(
   const clock: Clock = { startedAt: now(), timeoutMs: options.timeoutMs };
   const doing: Doing = { when: "before_commit", connectionLost: false };
 
-  let client: PoolClient;
+  let lent: Lent;
   try {
-    client = await pool.connect();
+    lent = await lends();
   } catch (error) {
-    throw failureOf(error, {
+    // Waiting for a connection counts against the limit, and so does failing to get
+    // one. A refusal of ours — a context that ended, a transaction of the same context
+    // that was undone — says what it is and is not read as the database going away.
+    throw asFailure(error, {
       when: "before_commit",
       overdue: leftOn(clock, now) <= 0,
       connectionLost: true,
     });
   }
+  const client: Talks = lent.client;
 
   // The listener is why a lost connection can be told from a statement the database
   // refused: a socket cut carries no SQLSTATE, and without this the process dies as well.
@@ -146,6 +154,7 @@ async function inOneTransaction<T>(
   client.on("error", sawError);
 
   let broken = false;
+  let byLimit = false;
   try {
     await client.query("begin");
     const left = leftOn(clock, now);
@@ -165,7 +174,13 @@ async function inOneTransaction<T>(
     let doomed: { error: unknown } | undefined;
     const doom = (error: unknown): void => void (doomed ??= { error });
 
-    const answer = await work(async (query) => {
+    // The limit is kept by a clock of its own as well as at each step. Work that is
+    // waiting on something other than a statement — in a Worker, a query of the same
+    // context waiting for this very connection — would otherwise never reach a step
+    // where the clock is read, and the transaction would hold the connection for as
+    // long as the waiting lasted, which is forever.
+    const limit = deadline(leftOn(clock, now));
+    const running = work(async (query) => {
       if (doomed !== undefined) throw doomed.error;
       if (leftOn(clock, now) <= 0) throw overdue();
       let result;
@@ -177,10 +192,23 @@ async function inOneTransaction<T>(
       }
       return { rows: result.rows as readonly unknown[], changed: changedBy(result) };
     }, doom);
+    // What loses the race still ends, and a rejection nobody is listening to any more
+    // is not a failure of its own.
+    running.catch(() => undefined);
+    let answer: T;
+    try {
+      answer = await Promise.race([running, limit.hit]);
+    } finally {
+      limit.clear();
+    }
 
     // A step that failed and was caught by the project still undoes the whole thing: the
     // half that went through is not a transaction, it is half of one.
     if (doomed !== undefined) throw doomed.error;
+    // The clock of its own above loses this race on purpose: it is read once more here,
+    // because work that finished a moment before the limit leaves the deadline settled
+    // and ignored. Without this line a `COMMIT` would go out after the time was up, and a
+    // commit sent is the one thing that cannot be taken back.
     if (leftOn(clock, now) <= 0) throw overdue();
     doing.when = "commit_sent";
     await client.query("commit");
@@ -191,21 +219,53 @@ async function inOneTransaction<T>(
     // to would only wait. One that is still there is undone, and if that fails it is gone
     // too, whatever it said a moment ago.
     broken = doing.connectionLost || !(await undone(client));
-    throw asFailure(error, {
+    const failure = asFailure(error, {
       when: doing.when,
       overdue: leftOn(clock, now) <= 0,
       connectionLost: doing.connectionLost,
     });
+    // What the lender needs to know: a transaction undone by its limit must not hand
+    // the connection to a query of the same context that was already waiting for it.
+    byLimit = failure.code === "database_timeout";
+    throw failure;
   } finally {
     client.off("error", sawError);
-    // A connection the database closed under us never goes back to the pool.
-    client.release(broken);
+    // A connection the database closed under us never goes back to the pool, and in a
+    // Worker never goes back to the context either.
+    lent.giveBack({ broken, byLimit });
   }
+}
+
+/** The `Pool` of Node.js, as a lender: two queries at the same time get two connections. */
+export function fromPool(pool: Pool): Lends {
+  return async (): Promise<Lent> => {
+    const client: PoolClient = await pool.connect();
+    return {
+      client: client as unknown as Talks,
+      giveBack: (ended: Ended) => client.release(ended.broken),
+    };
+  };
 }
 
 /** Our own refusals travel as they are; everything else is read as an error of the database. */
 function asFailure(error: unknown, around: Parameters<typeof failureOf>[1]): AppError {
   return error instanceof AppError ? error : failureOf(error, around);
+}
+
+/**
+ * A clock that rejects when the time is up, cleared when it is no longer needed.
+ *
+ * It is what makes the limit a limit of the whole transaction even when the work is
+ * waiting on something that is not a statement.
+ */
+function deadline(msLeft: number): { hit: Promise<never>; clear: () => void } {
+  // Set by the line below, which runs before the promise is handed back: what makes
+  // this definite is that the body of a promise runs there and then.
+  let timer!: ReturnType<typeof setTimeout>;
+  const hit = new Promise<never>((_, no) => {
+    timer = setTimeout(() => no(overdue()), Math.max(0, msLeft));
+  });
+  return { hit, clear: () => clearTimeout(timer) };
 }
 
 function overdue(): AppError {
@@ -309,26 +369,86 @@ function isCompilable(step: Compilable<unknown> | Statement): step is Compilable
   return typeof (step as { compile?: unknown }).compile === "function";
 }
 
+/** What `openPostgres` answers, until middag-io/middag-js-framework#18 gives it its shape. */
+export interface PostgresStore<Tables> {
+  /**
+   * For a call that has no context: `may()`, and the check at the start. In a Worker it
+   * opens a connection of its own and closes it before it answers, because there is no
+   * context to hang one on and nothing else would ever close it.
+   */
+  readonly database: PostgresDatabase<Tables>;
+  /**
+   * For a call of a request. In a Worker every query of one context goes on one
+   * connection, opened at the first of them and closed when the context ends, so two at
+   * the same time wait for each other. From Node.js the pool answers as it always did.
+   */
+  inContext(context: Context): PostgresDatabase<Tables>;
+  readonly health: readonly HealthCheck[];
+}
+
 /**
- * The store of a database, as middag-io/middag-js-framework#13 leaves it.
+ * The store of a database, as middag-io/middag-js-framework#13 leaves it, with the Worker
+ * of middag-io/middag-js-framework#26 beside it.
  *
  * It is not exported yet: middag-io/middag-js-framework#18 gives it its final signature,
  * with the three users, and middag-io/middag-js-framework#15 the filter by customer. Until
  * then only the tests of this package use it.
  */
 export async function openPostgres<Tables>(
-  options: StoreOptions & { address: string },
-): Promise<{ database: PostgresDatabase<Tables>; health: readonly HealthCheck[] }> {
-  const pool = poolFor(options.address);
+  options: StoreOptions & {
+    address: string;
+    /** Which runtime to behave as. Only a test says it; everything else is measured. */
+    runtime?: "worker" | "node";
+  },
+): Promise<PostgresStore<Tables>> {
+  const worker = options.runtime === undefined ? inWorker() : options.runtime === "worker";
+  // Before anything is opened: a limit that cannot hold is not a limit, and finding that
+  // out on the first slow query would be finding it out in front of a customer.
+  if (worker) refuseLongLimit(options.timeoutMs);
+
   const compiler = compilerOf<Tables>();
   // Identity, and nothing else: it is what tells a step of this store from a step of
-  // another one, and nothing is ever read off it.
+  // another one, and nothing is ever read off it. One for the store, so that a step made
+  // here is accepted by the database of any context of it.
   const mine = {};
 
-  const database: PostgresDatabase<Tables> = {
+  const open = async (): Promise<Closes> => openThroughHyperdrive(options.address);
+  const alone: Lends = worker ? onePerCall(open) : fromPool(poolFor(options.address));
+  const forContext = (context: Context): Lends =>
+    worker ? ofContext(context, options.address, open) : alone;
+
+  const health: readonly HealthCheck[] = [
+    {
+      name: "database",
+      async run(): Promise<HealthStatus> {
+        try {
+          await inOneTransaction(alone, options, async (send) => send(ALIVE));
+          return "passed";
+        } catch {
+          return "failed";
+        }
+      },
+    },
+  ];
+
+  return {
+    database: storeOn<Tables>(compiler, mine, alone, options),
+    inContext: (context: Context) => storeOn<Tables>(compiler, mine, forContext(context), options),
+    health,
+  };
+}
+
+/** The store itself, over one way of getting a connection. */
+function storeOn<Tables>(
+  compiler: Kysely<Tables>,
+  mine: object,
+  lends: Lends,
+  options: StoreOptions,
+): PostgresDatabase<Tables> {
+  return {
     query: compiler,
     async run<Q extends Compilable<unknown>>(query: Q): Promise<InferResult<Q>> {
-      return inOneTransaction(pool, options, async (send) => {
+      return inOneTransaction(lends, options, async (send) => {
         const answered = await send(query.compile());
         return answered.rows as InferResult<Q>;
       });
@@ -337,19 +457,19 @@ export async function openPostgres<Tables>(
       return heldStep(mine, { write: query, rows, code: code ?? "rows_unexpected" });
     },
     async atomic(steps: readonly (Compilable<unknown> | Statement)[]): Promise<void> {
-      await inOneTransaction(pool, options, async (send, doom) => {
+      await inOneTransaction(lends, options, async (send, doom) => {
         await databaseOn<Tables>(compiler, mine, send, doom).atomic(steps);
       });
     },
     async transaction<T>(work: (tx: Database<Tables>) => Promise<T>): Promise<T> {
-      return inOneTransaction(pool, options, async (send, doom) => {
+      return inOneTransaction(lends, options, async (send, doom) => {
         let open = true;
         const inside = databaseOn<Tables>(
           compiler,
           mine,
           async (query) => {
-            // A `tx` kept past its `transaction()` would send on a connection that is back in
-            // the pool, and so into somebody else's transaction.
+            // A `tx` kept past its `transaction()` would send on a connection that is back
+            // in the pool, and so into somebody else's transaction.
             if (!open) {
               throw new AppError({
                 kind: "internal",
@@ -369,20 +489,4 @@ export async function openPostgres<Tables>(
       });
     },
   };
-
-  const health: readonly HealthCheck[] = [
-    {
-      name: "database",
-      async run(): Promise<HealthStatus> {
-        try {
-          await inOneTransaction(pool, options, async (send) => send(ALIVE));
-          return "passed";
-        } catch {
-          return "failed";
-        }
-      },
-    },
-  ];
-
-  return { database, health };
 }
