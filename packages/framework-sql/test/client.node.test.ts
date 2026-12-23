@@ -5,7 +5,16 @@
  * undoes, a statement it stops, a policy it refuses, a connection it closes. A double
  * would answer whatever this file told it to.
  */
-import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+
+/**
+ * Every file of this suite makes a database of its own, against one server, at the same
+ * time. Making one is quick alone and is not under that load: the default of five seconds
+ * is a limit on the machine and not on the code, and a hook that times out there reads
+ * like a defect that is not one.
+ */
+const SLOW = 60_000;
+vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
 import type { Kysely } from "kysely";
 import { isAppError } from "@middag-io/framework";
 import type { AppError } from "@middag-io/framework";
@@ -20,6 +29,7 @@ import {
   poolFor,
   undone,
 } from "../src/postgres.js";
+import { freshDatabase } from "./support/postgres.js";
 import { verdictOn, whyItFailed } from "./support/needs.js";
 import { DATABASE } from "./support/where.js";
 
@@ -36,7 +46,23 @@ interface Tables {
   note: { id: string; customer_ref: string; text: string };
 }
 
-const address = DATABASE ?? "postgres://nobody@127.0.0.1:1/none";
+/**
+ * A database of its own, and not the one the address names.
+ *
+ * Every file of this suite runs against the same server, at the same time. This one makes
+ * and drops the table `note` between cases, and so does the example; on the shared
+ * database they take turns finding `relation "note" already exists` and `does not exist`,
+ * and the failure lands on whichever file was looking when the other moved.
+ */
+let address = DATABASE ?? "postgres://nobody@127.0.0.1:1/none";
+
+/** One write of the example, as a statement the runner sends. */
+function asWrite(id: string, text: string): never {
+  return {
+    sql: "insert into note (id, customer_ref, text) values ($1, $2, $3)",
+    parameters: [id, "a", text],
+  } as never;
+}
 
 async function refusedBy(run: () => Promise<unknown>): Promise<AppError> {
   try {
@@ -84,11 +110,23 @@ describe("undoing what is open", () => {
 });
 
 describe.skipIf(verdict !== "run")("the client on Postgres", () => {
-  const owner = new Pool({ connectionString: address });
+  let own: Awaited<ReturnType<typeof freshDatabase>>;
+  let owner: Pool;
+
+  beforeAll(async () => {
+    own = await freshDatabase();
+    address = own.url;
+    owner = new Pool({ connectionString: address });
+    owner.on("error", () => undefined);
+  });
 
   afterAll(async () => {
     await owner.end();
+    // The pools are kept by address for the whole process, so they outlive this file
+    // unless they are closed. Dropping the database underneath an open one ends its
+    // connections from the other side.
     await closePools();
+    await own.drop();
   });
 
   beforeEach(async () => {
@@ -506,6 +544,37 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
       const read = await database.run(database.query.selectFrom("note").selectAll().orderBy("id"));
       expect(read.map((one) => one.id)).toEqual(["n1", "n2"]);
     });
+  });
+
+  test("the clock is read before each statement, and not only by the deadline", async () => {
+    // The deadline of middag-io/middag-js-framework#26 and this reading are two clocks,
+    // and which of them notices first depends on the time of day. Left to real sleeps,
+    // this line is covered in some runs and not in others — which is a test that is there
+    // by luck. The clock is handed in instead: real for the first statement, past the
+    // limit for the second, while the deadline, which runs on real time, has not fired.
+    let sent = 0;
+    const started = Date.now();
+    const clock = (): number => (sent > 1 ? started + 10_000 : started);
+
+    const refused = await refusedBy(async () =>
+      inOneTransaction(
+        fromPool(poolFor(address)),
+        // Large in real time, so the deadline cannot fire while this runs; small against
+        // the clock that is handed in, which jumps past it between the two statements.
+        { timeoutMs: 5_000 },
+        async (send) => {
+          sent += 1;
+          await send(asWrite("n3", "three"));
+          sent += 1;
+          await send(asWrite("n4", "four"));
+          return undefined;
+        },
+        clock,
+      ),
+    );
+    expect(refused.code).toBe("database_timeout");
+    // The first write went out and was undone with the rest; the second never left here.
+    expect(await rowsNow()).toEqual(["one", "two"]);
   });
 
   test("work that ends a moment before the limit does not get its commit sent", async () => {

@@ -62,6 +62,20 @@ export async function closePools(): Promise<void> {
  * So Kysely here only ever compiles. Asking it to run fails, loudly, with what to write
  * instead.
  */
+/**
+ * **Three of these refusals are never reached, and they stay.** Kysely asks for a
+ * connection before it begins a transaction, and the connection already refuses, so
+ * `beginTransaction`, `commitTransaction` and `rollbackTransaction` are unreachable
+ * through anything a project can write. No test gets to them and the `Driver` interface
+ * does not allow leaving them out.
+ *
+ * They are written down here rather than given a test that pretends to cover them, and
+ * they refuse rather than do nothing, because what makes them unreachable is the **order**
+ * Kysely happens to use today. The day that order changes, a method that did nothing would
+ * open the door this whole function exists to shut. The session on
+ * middag-io/middag-js-framework#14 found the same three on the D1 side and named them the
+ * same way.
+ */
 function refusesToRun(): Driver {
   const refuses = async (): Promise<never> => {
     throw new AppError({
