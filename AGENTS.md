@@ -28,10 +28,29 @@ under middag-io/middag-js-framework#1.
 ```bash
 npm ci
 npm run check      # build, typecheck, lint, format:check, test:coverage,
-                   # check:packages, check:api, check:contracts
+                   # check:packages, check:api, check:contracts, check:migrations
 npm test           # tsc -b && vitest run, in the projects node and workers
 npm run api:update # writes packages/*/api*.md after a change of the public types
 ```
+
+`npm run check` also runs `check:migrations`, which is `scripts/check-migrations.mjs`.
+
+**A `npm run check` you mean to believe starts from nothing:**
+
+```bash
+rm -rf packages/*/dist packages/*/tsconfig.tsbuildinfo && npm run check
+```
+
+A build left over from before a file moved answers for the file that is gone. A `bin`
+pointing at `./dist/bin.js` passed on the machine that still held the old one, and only the
+CI, which builds from nothing, said `the file does not exist`. The check ran, looked at the
+wrong thing, and said yes, which is the shape of nearly every defect found here.
+
+**Both halves, and the second is the one that catches people.** `tsc -b` decides what to
+rebuild from `tsconfig.tsbuildinfo`, not from what is on disk: delete `dist` alone and it
+reads the file, says everything is current, builds nothing, and the typecheck then fails on
+a package that cannot find its neighbour. That was written here the short way first, and it
+went red on the next command.
 
 `npm run check` is what the CI runs, and in that order.
 
@@ -71,6 +90,31 @@ both directions, and fails when a code is written in a shape it cannot read.
 A break lands with the label `breaking` on the pull request **and** an entry in
 `UPGRADING.md`. The job `contracts` of the CI refuses it without both.
 
+## A migration that already ran
+
+`packages/framework-sql/migrations` holds the migrations of the framework, `postgres/` and
+`d1/`, and they are a contract of the same kind as the public types. `contracts/migrations.json`
+holds the SHA-256 of each file and `scripts/check-migrations.mjs` reads them: a file whose
+bytes changed, or that is gone, fails, and **no label lets it pass** — a database that already
+ran a file cannot be asked to run it again, so there is no upgrade note that would make it
+safe. A new file is not a break, and is not a silence either: it is written into that list,
+the way `api.md` is written after a change of the public types.
+
+`contracts/tables.json` holds the tables of the framework and their columns, and
+`packages/framework-sql/test/tables.node.test.ts` applies the migrations to an empty database
+and reads them back from `information_schema`, both ways: a column taken away is a break, and
+one added without a word there is a contract that stopped describing the thing.
+
+`postgres/0000_framework_migration.sql` is the ledger, and the one file whose row is written
+**after** it ran rather than before, because until it has run there is no table to write a
+row in. Every other file has its row written first, and that is what makes a second runner
+fail instead of applying a file twice.
+
+The `d1/` folder holds only `framework_environment`: on D1 the ledger is Wrangler's own
+`d1_migrations`, and the name of the environment is written by `framework-sql environment-d1`
+and never by a migration, because Wrangler applies one folder to the test database and to
+production both.
+
 ## The direction of the imports
 
 `scripts/boundaries.mjs` reads every file of `packages/*/src` and `examples/*/src` with
@@ -79,14 +123,21 @@ relative import that leaves its own tree also fails. A triple-slash
 `/// <reference types="x" />` names a package as surely as an import does and is read the
 same way; `/// <reference lib="dom" />` names a library of TypeScript and is not a package.
 
-| Where                              | May import                                                        |
-| ---------------------------------- | ----------------------------------------------------------------- |
-| `packages/framework/src/log.ts`    | `@logtape/logtape`, `@logtape/redaction`, `@standard-schema/spec` |
-| the rest of `packages/framework`   | `@standard-schema/spec`                                           |
-| `packages/framework-hono`          | `@middag-io/framework`, `hono`, `@standard-schema/spec`           |
-| `packages/framework-sql`           | `@middag-io/framework`, `kysely`, `pg`                            |
-| `examples/service/src/domain`      | `@middag-io/framework`                                            |
-| the rest of `examples/service/src` | the two packages, `hono`, `zod`, `@hono/node-server`              |
+| Where                                | May import                                                                        |
+| ------------------------------------ | --------------------------------------------------------------------------------- |
+| `packages/framework/src/log.ts`      | `@logtape/logtape`, `@logtape/redaction`, `@standard-schema/spec`                 |
+| the rest of `packages/framework`     | `@standard-schema/spec`                                                           |
+| `packages/framework-hono`            | `@middag-io/framework`, `hono`, `@standard-schema/spec`                           |
+| `packages/framework-sql/src/program` | the row below, and `node:crypto`, `node:fs`, `node:path`, `node:url`, `node:util` |
+| the rest of `packages/framework-sql` | `@middag-io/framework`, `kysely`, `pg`                                            |
+| `packages/framework-sql`             | `@middag-io/framework`, `kysely`, `pg`                                            |
+| `examples/service/src/domain`        | `@middag-io/framework`                                                            |
+| the rest of `examples/service/src`   | the two packages, `hono`, `zod`, `@hono/node-server`                              |
+
+`packages/framework-sql/src/program` is the program `framework-sql`, a runner a pipeline
+calls: it reads its arguments, its files and its environment from Node.js, and `bin.ts` is
+the one file of a package that may touch `process`. The rest of the package is the library a
+service loads and sees none of it, the same way `log.ts` alone sees LogTape.
 
 A new row is a decision, not a fix: it widens what a project depends on. A workspace with
 no row is refused by name, so a package added later cannot be left unguarded by forgetting

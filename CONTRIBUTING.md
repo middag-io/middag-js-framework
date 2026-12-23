@@ -14,8 +14,8 @@ npm run check
 ```
 
 `npm run check` is what the CI runs, in this order: `build`, `typecheck`, `lint`,
-`format:check`, `test:coverage`, `check:packages`, `check:api` and `check:contracts`. A pull
-request that does not end it with `0` is not ready.
+`format:check`, `test:coverage`, `check:packages`, `check:api`, `check:contracts` and
+`check:migrations`. A pull request that does not end it with `0` is not ready.
 
 | Command                           | What it does                                                     |
 | --------------------------------- | ---------------------------------------------------------------- |
@@ -29,6 +29,7 @@ request that does not end it with `0` is not ready.
 | `npm run check:api`               | `packages/*/api*.md` against the public types                    |
 | `npm run api:update`              | Writes those reports after a change of the public types          |
 | `npm run check:contracts`         | Whether a change breaks who uses or implements these types       |
+| `npm run check:migrations`        | Whether a released migration of the framework changed            |
 
 ## The shape of the repository
 
