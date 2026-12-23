@@ -29,8 +29,22 @@ For a new service with several customers, Postgres.
 
 D1 has no open transaction: what is all or nothing goes in one `batch()`. So `transaction()`
 is in `PostgresDatabase` and not in `Database`, and a project that calls it on D1 does not
-compile. The differences that a type cannot carry — time, the second barrier, the users and
-the migrations — are the table of this file, when each one lands.
+compile.
+
+## And the differences a type cannot carry
+
+|                        | Postgres                                                                                                                                   | D1                                                                                                                                                                                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Transaction**        | `transaction()`, open, as many statements as the work needs.                                                                               | None. `atomic()` is one `batch()`, and the type has no `transaction()` at all.                                                                                                                                                                                  |
+| **Time**               | The limit is of the whole transaction, and the database stops the query.                                                                   | The limit is of the waiting alone: D1 takes none of its own, so **the query goes on**. A read that passes it is `dependency_failed` (`database_timeout`), and a write is `outcome_unknown` (`write_outcome_unknown`), because nobody can say whether it landed. |
+| **The second barrier** | The filter, **and** the policy of the database, which refuses the row ([#17](https://github.com/middag-io/middag-js-framework/issues/17)). | The filter alone. D1 has no row-level security, so a query this package did not build is a query with no barrier.                                                                                                                                               |
+| **Users**              | A user of the project and another for the tables of the framework ([#18](https://github.com/middag-io/middag-js-framework/issues/18)).     | None. D1 has no users and no grants: whoever holds the binding may do everything the database can do.                                                                                                                                                           |
+| **Migrations**         | Numbered, run once, by this package ([#16](https://github.com/middag-io/middag-js-framework/issues/16)).                                   | The same ones. What `wrangler d1 migrations` keeps of its own is outside this package, and mixing the two is a thing to decide once, not twice.                                                                                                                 |
+
+**A remote D1 was never tried.** Everything above was measured in the local D1 of the
+Workers runtime, which is where the tests run. This line stays until the proof of
+[#12](https://github.com/middag-io/middag-js-framework/issues/12), or a service of ours,
+has used a remote one.
 
 ## Of Kysely, only what a project writes
 
