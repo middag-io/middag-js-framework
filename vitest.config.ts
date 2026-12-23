@@ -1,6 +1,7 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
-import { hyperdrives, saidToTheWorker } from "./packages/framework-sql/test/support/where.js";
+import { saidToTheWorker } from "./packages/framework-sql/test/support/needs.js";
+import { hyperdrives } from "./packages/framework-sql/test/support/where.js";
 
 const include = ["packages/*/test/**/*.test.ts", "examples/*/test/**/*.test.ts"];
 

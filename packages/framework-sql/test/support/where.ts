@@ -4,10 +4,14 @@
  * `vitest.config.ts` writes the Hyperdrive bindings of the Workers project, and it is
  * read before any test or setup runs, so these addresses cannot be learned later: they
  * are said here once, and both sides read them from here.
+ *
+ * Whether there is a database at all, and what to do when there is not, is of
+ * `needs.ts`: that part serves every front of this package and not Hyperdrive alone.
  */
+import { addressOf } from "./needs.js";
 
 /** The database itself. `middag-io/middag-js-framework#13` names the port, and CI uses it. */
-export const DATABASE = process.env["TEST_POSTGRES_URL"];
+export const DATABASE = addressOf("TEST_POSTGRES_URL");
 
 /**
  * The proxy that reads the wire and breaks the connection when a test asks.
@@ -35,14 +39,6 @@ export function throughProxy(url: string, port: number = PROXY_PORT): string {
   was.hostname = "127.0.0.1";
   was.port = String(port);
   return was.toString();
-}
-
-/**
- * What a test in the Workers runtime is told, because `process.env` of the host is not
- * there to be read: whether there is a database at all.
- */
-export function saidToTheWorker(): Record<string, boolean> {
-  return { HAS_DATABASE: DATABASE !== undefined };
 }
 
 /**
