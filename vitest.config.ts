@@ -5,7 +5,7 @@ import { defineConfig } from "vitest/config";
 // this file is read, and this file is read before anything else runs. A package that is
 // removed takes them with it, and this config stops compiling until they go too.
 import { coverageFloor, saidToTheWorker } from "./packages/framework-sql/test/support/needs.js";
-import { hyperdrives } from "./packages/framework-sql/test/support/where.js";
+import { controlForTheWorker, hyperdrives } from "./packages/framework-sql/test/support/where.js";
 
 const include = ["packages/*/test/**/*.test.ts", "examples/*/test/**/*.test.ts"];
 
@@ -43,8 +43,9 @@ export default defineConfig({
               // The D1 of the tests, which is of the runtime and of nothing else. The two
               // names above are Hyperdrive's, so this one is not called `DB` either.
               d1Databases: { D1: "framework_sql" },
-              // `process.env` of the host is not read inside a Worker.
-              bindings: saidToTheWorker(),
+              // `process.env` of the host is not read inside a Worker, and neither is
+              // the folder the run started in, which is what the ports come from.
+              bindings: { ...saidToTheWorker(), ...controlForTheWorker() },
             },
           }),
         ],

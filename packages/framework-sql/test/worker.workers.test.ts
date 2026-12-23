@@ -27,7 +27,7 @@ import { SELF, env } from "cloudflare:test";
 import { Client } from "pg";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { verdictOn, whyItFailed } from "./support/needs.js";
-import { CONTROL } from "./support/where.js";
+
 import type { Fault } from "./support/proxy.js";
 import type { Finding } from "./support/session.js";
 import type { Sent } from "./support/wire.js";
@@ -35,10 +35,14 @@ import type { Sent } from "./support/wire.js";
 const said = env as unknown as {
   HAS_DATABASE?: boolean;
   IN_CI?: boolean;
+  CONTROL: string;
   DB: { connectionString: string };
   DB_STRAIGHT: { connectionString: string };
 };
 const bindings = said as unknown as Record<string, { connectionString: string }>;
+
+// The proxy answers on a port of this checkout, which the config worked out and said.
+const CONTROL = said.CONTROL;
 const verdict = verdictOn(said.HAS_DATABASE === true, said.IN_CI === true);
 
 test("in CI there is a database to run against", () => {
