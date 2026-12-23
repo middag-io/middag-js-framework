@@ -5,7 +5,16 @@
  * is the behaviour a project gets, and that includes what the table itself refuses.
  */
 import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+
+/**
+ * Every file of this suite makes a database of its own, against one server, at the same
+ * time. Making one is quick alone and is not under that load: the default of five seconds
+ * is a limit on the machine and not on the code, and a hook that times out there reads
+ * like a defect that is not one.
+ */
+const SLOW = 60_000;
+vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
 import { Pool } from "pg";
 import { createContext, isAppError } from "@middag-io/framework";
 import type { Actor, Context } from "@middag-io/framework";
@@ -62,6 +71,7 @@ describe.skipIf(verdict !== "run")("who may act for which customer", () => {
   beforeAll(async () => {
     own = await freshDatabase();
     pool = new Pool({ connectionString: own.url });
+    pool.on("error", () => undefined);
   });
 
   afterAll(async () => {

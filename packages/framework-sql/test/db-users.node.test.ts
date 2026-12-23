@@ -5,7 +5,16 @@
  * store sends. A double would answer whatever this file told it to, and what is being
  * proved is what Postgres says about a role — which is the whole point of the check.
  */
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+
+/**
+ * Every file of this suite makes a database of its own, against one server, at the same
+ * time. Making one is quick alone and is not under that load: the default of five seconds
+ * is a limit on the machine and not on the code, and a hook that times out there reads
+ * like a defect that is not one.
+ */
+const SLOW = 60_000;
+vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
 import { Pool } from "pg";
 import { ABOUT_THE_USER, refuseTheUsers, whatIsWrongWith } from "../src/users.js";
 import type { Attributes, Finding } from "../src/users.js";
