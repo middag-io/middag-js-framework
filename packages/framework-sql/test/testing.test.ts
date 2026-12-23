@@ -22,6 +22,7 @@ test("the entry answers by its name, and is the same thing", () => {
     "checked",
     "looking",
     "notHere",
+    "theSecondBarrier",
     "whatFailed",
   ]);
   expect(published.allHeld([published.checked("one", true, "it did")])).toBe(true);

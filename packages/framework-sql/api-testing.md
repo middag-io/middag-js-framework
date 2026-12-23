@@ -31,6 +31,15 @@ export type Seen = readonly Checked[];
 export type Suite<Needs> = (needs: Needs) => Promise<Seen>;
 
 // @public
+export interface TheBarrierNeeds {
+    readonly accepted: Accepted;
+    readonly ask: <Row>(sql: string) => Promise<readonly Row[]>;
+}
+
+// @public
+export const theSecondBarrier: Suite<TheBarrierNeeds>;
+
+// @public
 export function whatFailed(seen: Seen): readonly Checked[];
 
 // (No @packageDocumentation comment for this package)

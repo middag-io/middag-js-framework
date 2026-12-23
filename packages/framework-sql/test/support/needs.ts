@@ -39,6 +39,7 @@ export const NEEDS: readonly Needs[] = [
       "packages/framework-sql/test/runner-failures.node.test.ts",
       "packages/framework-sql/test/protection.node.test.ts",
       "packages/framework-sql/test/protect.node.test.ts",
+      "packages/framework-sql/test/the-barrier-suite.node.test.ts",
       "packages/framework-sql/test/client.node.test.ts",
       "packages/framework-sql/test/users.node.test.ts",
       "packages/framework-sql/test/db-users.node.test.ts",
