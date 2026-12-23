@@ -15,6 +15,7 @@ import { connect, createServer } from "node:net";
 import type { Server, Socket } from "node:net";
 import { findingsIn } from "./session.js";
 import type { Finding } from "./session.js";
+import { throughProxy } from "./where.js";
 import { Wire } from "./wire.js";
 import type { Sent } from "./wire.js";
 
@@ -52,14 +53,6 @@ export interface Watching {
   /** Forgets the statements and the count, and takes any fault away. */
   forget(): void;
   close(): Promise<void>;
-}
-
-/** The same address, reached through the proxy instead of straight. */
-export function throughProxy(url: string, port: number): string {
-  const was = new URL(url);
-  was.hostname = "127.0.0.1";
-  was.port = String(port);
-  return was.toString();
 }
 
 /** An `ErrorResponse` of the protocol, with the code it is asked for. */
@@ -220,7 +213,19 @@ export async function watchPostgres(options: {
 }
 
 function listening(server: Server | HttpServer, port: number): Promise<void> {
-  return new Promise((ok) => server.listen(port, "127.0.0.1", () => ok()));
+  return new Promise((ok, no) => {
+    server.once("error", (error: NodeJS.ErrnoException) => {
+      no(
+        error.code === "EADDRINUSE"
+          ? new Error(
+              `Something else is listening on 127.0.0.1:${port}, so the tests of Postgres ` +
+                "have nowhere to watch from. Free the port, or change it in `where.ts`.",
+            )
+          : error,
+      );
+    });
+    server.listen(port, "127.0.0.1", () => ok());
+  });
 }
 
 function ended(server: Server | HttpServer): Promise<void> {

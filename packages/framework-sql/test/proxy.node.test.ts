@@ -11,7 +11,8 @@ import type { Server, Socket } from "node:net";
 import { connect } from "node:net";
 import { afterEach, expect, test } from "vitest";
 import { findingOf, findingsIn } from "./support/session.js";
-import { errorResponse, throughProxy, watchPostgres } from "./support/proxy.js";
+import { errorResponse, watchPostgres } from "./support/proxy.js";
+import { throughProxy } from "./support/where.js";
 import type { Watching } from "./support/proxy.js";
 import { Wire } from "./support/wire.js";
 

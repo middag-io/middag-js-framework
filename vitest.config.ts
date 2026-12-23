@@ -1,14 +1,41 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+import { hyperdrives, saidToTheWorker } from "./packages/framework-sql/test/support/where.js";
 
 const include = ["packages/*/test/**/*.test.ts", "examples/*/test/**/*.test.ts"];
 
 export default defineConfig({
   test: {
+    // Starts the proxy in front of Postgres, which a test in the Workers runtime reaches
+    // by `fetch` because it cannot open a socket of the host. With no `TEST_POSTGRES_URL`
+    // it starts nothing.
+    globalSetup: ["./packages/framework-sql/test/support/global-setup.ts"],
     projects: [
-      { test: { name: "node", environment: "node", include: [...include, "test/**/*.test.ts"] } },
       {
-        plugins: [cloudflareTest({ miniflare: { compatibilityDate: "2026-12-01" } })],
+        test: {
+          name: "node",
+          environment: "node",
+          include: [...include, "test/**/*.test.ts"],
+          // A file that ends in `.workers.test.ts` asks for what only that runtime has,
+          // such as `cloudflare:test`, and would not even load here.
+          exclude: ["**/*.workers.test.ts"],
+        },
+      },
+      {
+        plugins: [
+          cloudflareTest({
+            miniflare: {
+              compatibilityDate: "2026-12-01",
+              // Node.js compatibility is on by itself from the date 2026-08-04, so no
+              // flag is given here and none is needed for a Postgres client to run.
+              // The addresses are of `where.ts`: `DB` passes through the proxy, and
+              // `DB_STRAIGHT` goes to the database itself.
+              hyperdrives: hyperdrives(),
+              // `process.env` of the host is not read inside a Worker.
+              bindings: saidToTheWorker(),
+            },
+          }),
+        ],
         test: { name: "workers", include, exclude: ["**/*.node.test.ts"] },
       },
     ],
