@@ -10,7 +10,7 @@ export type { ConfigSource, LoadedConfig } from "./config.js";
 export { createLogger } from "./log.js";
 export type { Logger, LogLevel } from "./log.js";
 export type { Clock, Ids } from "./runtime.js";
-export { createContext } from "./context.js";
+export { createContext, endContext, onContextEnd } from "./context.js";
 export type { Actor, Context, Origin } from "./context.js";
 export { defineEvent, on } from "./events.js";
 export type { EventType, Events, Listener } from "./events.js";
