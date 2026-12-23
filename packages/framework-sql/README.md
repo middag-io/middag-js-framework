@@ -129,6 +129,28 @@ moment: before `COMMIT` was sent, the transaction was undone, and the answer is
 when it had not; after `COMMIT` was sent and with no answer, it is `write_outcome_unknown`,
 because nobody knows whether it was written.
 
+## A new environment, in order
+
+1. The database exists, and you have the address of somebody who **owns** it. This package
+   does not make the server.
+2. `psql "$DATABASE_ADMIN_URL" -f node_modules/@middag-io/framework-sql/users.sql`, once.
+   It makes `app`, `framework`, `across` and the owner, takes `connect` away from everybody
+   else, and stops rather than carry on when something is not as it says. Give other names
+   with `-v app=shop_app` and the like: a user in Postgres belongs to the whole server, and
+   two services on one server may not share one.
+3. A password for each, with `\password <name>` inside `psql`. The file makes none on
+   purpose: a password given that way goes into no file, no shell history and no log of the
+   server.
+4. The migrations, by a direct path to the database and with the credential of the owner,
+   which the service never has.
+5. The service, with the credentials of `app` and `framework`, and of `across` only when it
+   uses `customers.across()`.
+
+**Who runs step 2 has to own the database.** For anybody else, taking `connect` away from
+`public` is only a warning of Postgres and everybody goes on connecting — the script would
+end green over a database that is still open. It refuses to start in that case, and reads
+the catalogue again at the end rather than trust that the command worked.
+
 ## Licence
 
 Apache-2.0.

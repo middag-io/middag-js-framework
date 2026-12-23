@@ -33,6 +33,7 @@ export const NEEDS: readonly Needs[] = [
     files: [
       "packages/framework-sql/test/worker-proxy.workers.test.ts",
       "packages/framework-sql/test/client.node.test.ts",
+      "packages/framework-sql/test/users.node.test.ts",
     ],
   },
 ];
