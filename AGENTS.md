@@ -35,9 +35,22 @@ npm run api:update # writes packages/*/api*.md after a change of the public type
 
 `npm run check` also runs `check:migrations`, which is `scripts/check-migrations.mjs`.
 
-```bash
+**A `npm run check` you mean to believe starts from nothing:**
 
+```bash
+rm -rf packages/*/dist packages/*/tsconfig.tsbuildinfo && npm run check
 ```
+
+A build left over from before a file moved answers for the file that is gone. A `bin`
+pointing at `./dist/bin.js` passed on the machine that still held the old one, and only the
+CI, which builds from nothing, said `the file does not exist`. The check ran, looked at the
+wrong thing, and said yes, which is the shape of nearly every defect found here.
+
+**Both halves, and the second is the one that catches people.** `tsc -b` decides what to
+rebuild from `tsconfig.tsbuildinfo`, not from what is on disk: delete `dist` alone and it
+reads the file, says everything is current, builds nothing, and the typecheck then fails on
+a package that cannot find its neighbour. That was written here the short way first, and it
+went red on the next command.
 
 `npm run check` is what the CI runs, and in that order.
 
