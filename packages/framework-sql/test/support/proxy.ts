@@ -224,6 +224,11 @@ function listening(server: Server | HttpServer, port: number): Promise<void> {
           : error,
       );
     });
+    // Unreferenced: these two must not be what keeps the process alive. A run that is
+    // cut short — a test that times out, somebody pressing Ctrl-C — would otherwise
+    // leave a process holding these ports, and the next run would find them taken and
+    // refuse to start, which is a failure that looks like a fault of the code.
+    server.unref();
     server.listen(port, "127.0.0.1", () => ok());
   });
 }

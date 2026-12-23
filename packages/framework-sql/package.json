@@ -31,7 +31,8 @@
   },
   "dependencies": {
     "kysely": "~0.29.10",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "pg-cloudflare": "^1.4.1"
   },
   "peerDependencies": {
     "@middag-io/framework": "*"

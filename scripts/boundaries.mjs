@@ -68,11 +68,11 @@ export const AREAS = [
   },
   {
     // The only place that sees a database driver. `kysely` builds the query and its types
-    // stay in sight; `pg` speaks to Postgres. D1 is a binding of the runtime and is named
-    // by no import.
+    // stay in sight; `pg` speaks to Postgres, and `pg-cloudflare` is the socket it speaks
+    // through inside a Worker. D1 is a binding of the runtime and is named by no import.
     area: "packages/framework-sql/src",
     tree: "packages/framework-sql/src",
-    allow: ["@middag-io/framework", "kysely", "pg"],
+    allow: ["@middag-io/framework", "kysely", "pg", "pg-cloudflare"],
   },
 ];
 
