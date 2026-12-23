@@ -462,9 +462,7 @@ export function createHttpApp<Bindings extends object, Config, App extends Built
    * has gone out, and it may be using the very connection that is about to close. Closing
    * first would take the ground from under it.
    */
-  async function endTheContext(state: State): Promise<void> {
-    const context = state.context;
-    if (context === null) return;
+  async function endTheContext(state: State, context: Context): Promise<void> {
     if (state.waiting.length > 0) await Promise.allSettled(state.waiting);
     await endContext(context);
   }
@@ -479,8 +477,11 @@ export function createHttpApp<Bindings extends object, Config, App extends Built
    * With no body there is nothing to wait for.
    */
   function endingWith(answer: Response, state: State): Response {
-    if (state.context === null) return answer;
-    const ending = (): void => alsoWaitFor(state.execution, endTheContext(state));
+    // Read once, here: this is the one place that knows whether a route ever had a
+    // context, and passing it on keeps `endTheContext` from asking the same thing again.
+    const context = state.context;
+    if (context === null) return answer;
+    const ending = (): void => alsoWaitFor(state.execution, endTheContext(state, context));
     const body = answer.body;
     if (body === null) {
       ending();

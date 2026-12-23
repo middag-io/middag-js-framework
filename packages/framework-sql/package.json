@@ -27,7 +27,7 @@
     }
   },
   "bin": {
-    "framework-sql": "./dist/bin.js"
+    "framework-sql": "./dist/program/bin.js"
   },
   "dependencies": {
     "kysely": "~0.29.10",

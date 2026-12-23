@@ -36,6 +36,7 @@ export const NEEDS: readonly Needs[] = [
       "packages/framework-sql/test/pool.node.test.ts",
       "packages/framework-sql/test/tables.node.test.ts",
       "packages/framework-sql/test/cli.node.test.ts",
+      "packages/framework-sql/test/client.node.test.ts",
     ],
   },
 ];
