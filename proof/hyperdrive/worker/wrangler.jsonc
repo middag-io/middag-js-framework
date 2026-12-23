@@ -1,0 +1,21 @@
+{
+  // The Worker of the proof. It is copied into the folder where the packed packages were
+  // installed, and built from there: `main` is read against that folder, and so are the
+  // imports of `main.ts`.
+  //
+  // Nothing here is a credential. The key that closes the routes is made by `up` and
+  // given as a secret; the address of the database is given to Hyperdrive by the
+  // provider and reaches no file. `id` of the binding is written by `up` for a run in
+  // the cloud, and is a name of a configuration, not a secret.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "proof-hyperdrive",
+  "main": "worker/main.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  // The binding the suites of middag-io/middag-js-framework#15, #17 and #20 will reach
+  // the database by. `id` is written by `up` for a run in the cloud; in the local
+  // runtime the address comes from
+  // CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_DB of the environment, which is where
+  // a credential belongs and a file is not.
+  "hyperdrive": [{ "binding": "DB", "id": "0000000000000000000000000000000f" }],
+}

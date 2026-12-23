@@ -68,6 +68,20 @@ export const AREAS = [
     ],
   },
   {
+    // The Worker of the proof of middag-io/middag-js-framework#27. It may name only the
+    // packages that are published, because it runs from the folder they were installed
+    // into from the packed files, where nothing else is. A relative import that leaves
+    // its folder is refused like any other, and that is the rule that matters here: a
+    // reach into `packages/` would make the proof answer about the working tree.
+    //
+    // The program beside it is `.mjs` and is read by nobody here: it is the host, it
+    // runs from the repository, and it uses what the repository has. What it may not do
+    // is reach into the Worker's imports, and it does not — it spawns `wrangler`.
+    area: "proof/hyperdrive/worker",
+    tree: "proof/hyperdrive/worker",
+    allow: ["@middag-io/framework", "@middag-io/framework-hono", "@middag-io/framework-sql"],
+  },
+  {
     // The only place that sees a database driver. `kysely` builds the query and its types
     // stay in sight; `pg` speaks to Postgres, and `pg-cloudflare` is the socket it speaks
     // through inside a Worker. D1 is a binding of the runtime and is named by no import.
