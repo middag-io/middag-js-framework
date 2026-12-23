@@ -131,6 +131,17 @@ test("the median is the middle, and the 95th is a value that was measured", () =
   expect(percentile([1, 2, 3, 4], 50)).toBe(2);
 });
 
+test("the 95th is the value of a sample, taken by the nearest rank", () => {
+  // Twelve samples is where the two ways of reading a percentile part company: the rank
+  // is 11.4, so the nearest rank is the twelfth sample and a rounded one is the eleventh.
+  // The nearest rank is the rule here, because what comes out has to be a time something
+  // really took.
+  const samples = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 900];
+
+  expect(percentile(samples, 95)).toBe(900);
+  expect(percentile(samples, 90)).toBe(11);
+});
+
 test("a measurement of nothing is refused, and is not zero milliseconds", () => {
   expect(() => median([])).toThrow(/there are none/);
   expect(() => percentile([], 95)).toThrow(/there are none/);
