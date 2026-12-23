@@ -91,3 +91,8 @@ export async function looking(name: string, at: () => Promise<string>): Promise<
 // The suites themselves. `middag-io/middag-js-framework#15` is the first of them.
 export { theFilterByCustomer, withoutTheFilter, WITHOUT_CUSTOMER } from "./customer-suite.js";
 export type { CustomerRef, FilterNeeds, FilterTables, MemoRow } from "./customer-suite.js";
+
+// The second barrier, of `middag-io/middag-js-framework#17`: whether the database behind
+// the filter refuses what the filter missed.
+export { theSecondBarrier } from "./barrier-suite.js";
+export type { TheBarrierNeeds } from "./barrier-suite.js";
