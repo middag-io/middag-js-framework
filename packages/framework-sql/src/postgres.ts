@@ -124,7 +124,7 @@ interface Doing {
  * exactly when a transaction is slowest, and a limit that started counting after the wait
  * would never notice.
  */
-async function inOneTransaction<T>(
+export async function inOneTransaction<T>(
   lends: Lends,
   options: StoreOptions,
   work: (send: Send, doom: (error: unknown) => void) => Promise<T>,
@@ -205,6 +205,10 @@ async function inOneTransaction<T>(
     // A step that failed and was caught by the project still undoes the whole thing: the
     // half that went through is not a transaction, it is half of one.
     if (doomed !== undefined) throw doomed.error;
+    // The clock of its own above loses this race on purpose: it is read once more here,
+    // because work that finished a moment before the limit leaves the deadline settled
+    // and ignored. Without this line a `COMMIT` would go out after the time was up, and a
+    // commit sent is the one thing that cannot be taken back.
     if (leftOn(clock, now) <= 0) throw overdue();
     doing.when = "commit_sent";
     await client.query("commit");

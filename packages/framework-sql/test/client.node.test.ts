@@ -11,7 +11,15 @@ import { isAppError } from "@middag-io/framework";
 import type { AppError } from "@middag-io/framework";
 import { Pool } from "pg";
 import { sql } from "../src/index.js";
-import { changedBy, closePools, openPostgres, poolFor, undone } from "../src/postgres.js";
+import {
+  changedBy,
+  closePools,
+  fromPool,
+  inOneTransaction,
+  openPostgres,
+  poolFor,
+  undone,
+} from "../src/postgres.js";
 import { verdictOn, whyItFailed } from "./support/needs.js";
 import { DATABASE } from "./support/where.js";
 
@@ -498,6 +506,38 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
       const read = await database.run(database.query.selectFrom("note").selectAll().orderBy("id"));
       expect(read.map((one) => one.id)).toEqual(["n1", "n2"]);
     });
+  });
+
+  test("work that ends a moment before the limit does not get its commit sent", async () => {
+    // The clock of its own that `middag-io/middag-js-framework#26` added settles with the
+    // work when the work wins, and its rejection is then ignored. So there is a window:
+    // the work finishes, the time runs out, and the `COMMIT` would go out late. A commit
+    // sent is the one thing that cannot be taken back, so the clock is read once more.
+    //
+    // The window is a few microseconds wide in life and cannot be waited for, so the
+    // clock is handed in: real while the work runs, past the limit once it has.
+    let working = true;
+    const started = Date.now();
+    const clock = (): number => (working ? started : started + 10_000);
+
+    const refused = await refusedBy(async () =>
+      inOneTransaction(
+        fromPool(poolFor(address)),
+        { timeoutMs: 5_000 },
+        async (send) => {
+          await send({
+            sql: "insert into note (id, customer_ref, text) values ($1, $2, $3)",
+            parameters: ["n3", "a", "three"],
+          } as never);
+          working = false;
+          return undefined;
+        },
+        clock,
+      ),
+    );
+    expect(refused.code).toBe("database_timeout");
+    // And the write of that transaction is not there: it was undone, not committed late.
+    expect(await rowsNow()).toEqual(["one", "two"]);
   });
 
   test("the health check answers for a database that is there", async () => {
