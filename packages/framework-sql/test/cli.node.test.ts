@@ -107,26 +107,32 @@ describe("add-d1", () => {
     const folder = folderOf({ "0001_theirs.sql": "create table theirs (id integer);" });
 
     const first = said();
-    expect(addToD1(folder, first)).toBe(1);
+    expect(addToD1(folder, first)).toBe(2);
     expect(readdirSync(folder).sort()).toEqual([
       "0001_theirs.sql",
       "0002_framework_environment.sql",
+      "0003_framework_customer_access.sql",
     ]);
     expect(first.lines.join("\n")).toContain("0002_framework_environment.sql");
+    expect(first.lines.join("\n")).toContain("0003_framework_customer_access.sql");
 
     const again = said();
     expect(addToD1(folder, again)).toBe(0);
     expect(readdirSync(folder).sort()).toEqual([
       "0001_theirs.sql",
       "0002_framework_environment.sql",
+      "0003_framework_customer_access.sql",
     ]);
     expect(again.lines.join("\n")).toContain("already there");
   });
 
   test("an empty folder of a project takes the framework from the first number", () => {
     const folder = folderOf({});
-    expect(addToD1(folder, said())).toBe(1);
-    expect(readdirSync(folder)).toEqual(["0001_framework_environment.sql"]);
+    expect(addToD1(folder, said())).toBe(2);
+    expect(readdirSync(folder).sort()).toEqual([
+      "0001_framework_environment.sql",
+      "0002_framework_customer_access.sql",
+    ]);
   });
 
   test("what it copied is the file of the framework, byte for byte", () => {

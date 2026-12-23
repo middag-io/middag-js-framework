@@ -78,10 +78,12 @@ describe.skipIf(verdict !== "run")("the runner", () => {
     expect(namesOf(report.applied)).toEqual([
       "framework 0000_framework_migration.sql",
       "framework 0001_framework_environment.sql",
+      "framework 0002_framework_customer_access.sql",
       "project 0001_customer.sql",
     ]);
     expect(await tablesOf(url)).toEqual([
       "customer",
+      "framework_customer_access",
       "framework_environment",
       "framework_migration",
     ]);
@@ -103,6 +105,7 @@ describe.skipIf(verdict !== "run")("the runner", () => {
     expect(rows).toEqual([
       { source: "framework", number: 0, state: "done" },
       { source: "framework", number: 1, state: "done" },
+      { source: "framework", number: 2, state: "done" },
       { source: "project", number: 1, state: "done" },
     ]);
   });
@@ -129,6 +132,7 @@ describe.skipIf(verdict !== "run")("the runner", () => {
     expect(namesOf(report.pending)).toEqual([
       "framework 0000_framework_migration.sql",
       "framework 0001_framework_environment.sql",
+      "framework 0002_framework_customer_access.sql",
       "project 0001_customer.sql",
     ]);
     expect(report.applied).toEqual([]);
@@ -176,7 +180,7 @@ describe.skipIf(verdict !== "run")("the runner", () => {
           url,
           "select count(*) as count from framework_migration",
         );
-        expect(ledger[0]?.count, "two of the framework and two of the project").toBe("4");
+        expect(ledger[0]?.count, "three of the framework and two of the project").toBe("5");
         expect(both.some((end) => end.status === "fulfilled")).toBe(true);
       }
     },
@@ -292,7 +296,12 @@ describe.skipIf(verdict !== "run")("the runner", () => {
 
     expect(await codeOf(() => migrate(options(url, dir)))).toBe("migration_failed");
     // The framework ran whole; what the project left behind is nothing at all.
-    expect(await tablesOf(url)).toEqual(["framework_environment", "framework_migration", "good"]);
+    expect(await tablesOf(url)).toEqual([
+      "framework_customer_access",
+      "framework_environment",
+      "framework_migration",
+      "good",
+    ]);
     const rows = await ask<{ number: number }>(
       url,
       "select number from framework_migration where source = 'project'",
@@ -418,7 +427,7 @@ describe.skipIf(verdict !== "run")("the runner", () => {
 
     const empty = await readState(options(url, dir, { plan: true }));
     expect(empty.already).toEqual([]);
-    expect(namesOf(empty.pending)).toHaveLength(3);
+    expect(namesOf(empty.pending)).toHaveLength(4);
     expect(await tablesOf(url)).toEqual([]);
 
     await migrate(options(url, dir));
@@ -426,6 +435,7 @@ describe.skipIf(verdict !== "run")("the runner", () => {
     expect(full.already.map((row) => row.name)).toEqual([
       "framework_migration",
       "framework_environment",
+      "framework_customer_access",
       "customer",
     ]);
     expect(full.pending).toEqual([]);

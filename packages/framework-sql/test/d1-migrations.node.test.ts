@@ -69,7 +69,7 @@ test(
       join(it.migrations, "0001_theirs.sql"),
       "create table theirs (id integer primary key);",
     );
-    expect(addToD1(it.migrations, nothing())).toBe(1);
+    expect(addToD1(it.migrations, nothing())).toBe(2);
 
     const applied = wrangler(it.folder, [
       "d1",
