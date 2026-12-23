@@ -17,19 +17,19 @@ npm run check
 `format:check`, `test:coverage`, `check:packages`, `check:api`, `check:contracts` and
 `check:migrations`. A pull request that does not end it with `0` is not ready.
 
-| Command                           | What it does                                                     |
-| --------------------------------- | ---------------------------------------------------------------- |
-| `npm run build`                   | `tsc -b`: ESM and the types into `dist/` of each package         |
-| `npm run typecheck`               | The packages, and then the tests and the example                 |
-| `npm run lint`                    | ESLint                                                           |
-| `npm run format` / `format:check` | Prettier                                                         |
-| `npm test`                        | Builds, then Vitest in the projects `node` and `workers`         |
-| `npm run test:coverage`           | The same, with Istanbul and a floor of 90% over `packages/*/src` |
-| `npm run check:packages`          | `publint`, `attw`, and the packed files in an empty folder       |
-| `npm run check:api`               | `packages/*/api*.md` against the public types                    |
-| `npm run api:update`              | Writes those reports after a change of the public types          |
-| `npm run check:contracts`         | Whether a change breaks who uses or implements these types       |
-| `npm run check:migrations`        | Whether a released migration of the framework changed            |
+| Command                           | What it does                                                      |
+| --------------------------------- | ----------------------------------------------------------------- |
+| `npm run build`                   | `tsc -b`: ESM and the types into `dist/` of each package          |
+| `npm run typecheck`               | The packages, and then the tests and the example                  |
+| `npm run lint`                    | ESLint                                                            |
+| `npm run format` / `format:check` | Prettier                                                          |
+| `npm test`                        | Builds, then Vitest in the projects `node` and `workers`          |
+| `npm run test:coverage`           | The same, with Istanbul and a floor of 100% over `packages/*/src` |
+| `npm run check:packages`          | `publint`, `attw`, and the packed files in an empty folder        |
+| `npm run check:api`               | `packages/*/api*.md` against the public types                     |
+| `npm run api:update`              | Writes those reports after a change of the public types           |
+| `npm run check:contracts`         | Whether a change breaks who uses or implements these types        |
+| `npm run check:migrations`        | Whether a released migration of the framework changed             |
 
 ## The shape of the repository
 

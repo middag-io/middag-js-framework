@@ -6,7 +6,7 @@
  * refusal is the PgBouncer in `session` mode that is **accepted**: without it, a runner
  * that refused every PgBouncer — or every address at all — would pass just the same.
  */
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { isAppError } from "@middag-io/framework";
 import pg from "pg";
 import { readMigrations } from "../src/program/migrations.js";
@@ -17,6 +17,11 @@ import { fileURLToPath } from "node:url";
 
 /** Starting a pool and waiting for it to answer takes longer than a test is given. */
 const SLOW = 120_000;
+
+// Every test here opens a database of its own and talks to a real Postgres, and the suite
+// runs many files at once. The limit is of the file, named once, so that a slow machine
+// does not turn into a test that seems to have found something.
+vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
 
 const FRAMEWORK = fileURLToPath(new URL("../migrations/postgres", import.meta.url));
 
