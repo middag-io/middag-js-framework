@@ -8,6 +8,7 @@
     "@hono/node-server": "2.1.13",
     "@middag-io/framework": "*",
     "@middag-io/framework-hono": "*",
+    "@middag-io/framework-sql": "*",
     "hono": "5.0.3",
     "zod": "4.6.7"
   },

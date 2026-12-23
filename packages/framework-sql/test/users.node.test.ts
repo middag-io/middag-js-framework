@@ -59,7 +59,9 @@ describe.skipIf(verdict !== "run")("users.sql", () => {
   const server = new Pool({ connectionString: DATABASE });
 
   async function tidy(): Promise<void> {
-    await server.query(`drop database if exists ${NAME}`);
+    // `with (force)` because a connection left open by a pool that has not been
+    // closed yet makes a plain drop wait and then fail, which under load it does.
+    await server.query(`drop database if exists ${NAME} with (force)`);
     for (const one of [...USERS, ADMIN, STRANGER, LOOSE_ADMIN]) {
       await server.query(`drop role if exists ${one}`);
     }
@@ -179,7 +181,7 @@ describe.skipIf(verdict !== "run")("users.sql", () => {
     // The four are made `nobypassrls` in writing. Left to the default, a role made by an
     // administrator that has it can end up with it, and then the second barrier of
     // middag-io/middag-js-framework#17 is a decoration that still reports green.
-    await server.query(`drop database ${NAME}`);
+    await server.query(`drop database ${NAME} with (force)`);
     for (const one of USERS) await server.query(`drop role if exists ${one}`);
     await server.query(`create database ${NAME} owner ${LOOSE_ADMIN}`);
 
