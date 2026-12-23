@@ -2,7 +2,7 @@ import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 // @ts-expect-error -- the script is JavaScript and has no types of its own.
-import { compareEntry } from "../scripts/check-contracts.mjs";
+import { compareEntry, notOnTheRegistry } from "../scripts/check-contracts.mjs";
 
 type Result = {
   findings: { name: string; who: string; said: string }[];
@@ -177,3 +177,32 @@ test("every pair in the folder is a case this file knows", () => {
   ].sort();
   expect(folders).toEqual(known);
 });
+
+/**
+ * A package nobody published breaks nobody, and a registry nobody could read breaks the
+ * guard. The two arrive at the same place — `npm view` failed — and only the answer of npm
+ * itself tells them apart.
+ */
+const NOT_A_MISSING_PACKAGE: { why: string; stdout: string }[] = [
+  { why: "the name could not be resolved", stdout: '{"error":{"code":"ENOTFOUND"}}' },
+  { why: "the token expired", stdout: '{"error":{"code":"E401"}}' },
+  { why: "the registry answered with a server error", stdout: '{"error":{"code":"E500"}}' },
+  { why: "npm died before it wrote anything", stdout: "" },
+  { why: "what came back is not JSON", stdout: "npm error code E404\n" },
+  { why: "it is JSON, and says nothing of an error", stdout: '{"version":"1.0.0"}' },
+  { why: "the error has no code", stdout: '{"error":{"summary":"Not Found"}}' },
+];
+
+test("only E404 means the registry has no such package", () => {
+  expect(notOnTheRegistry({ stdout: '{"error":{"code":"E404"}}' })).toBe(true);
+});
+
+test.each(NOT_A_MISSING_PACKAGE)(
+  "a registry that was not read is not an empty one: $why",
+  ({ stdout }) => {
+    // Each of these would turn green under a check that read "npm view failed" as "nothing
+    // is published". That is the whole point of the pair: a comparison that falls back when
+    // the far side is unreachable says yes for the one reason nobody looks at.
+    expect(notOnTheRegistry({ stdout })).toBe(false);
+  },
+);
