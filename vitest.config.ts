@@ -36,6 +36,9 @@ export default defineConfig({
               // The addresses are of `where.ts`: `DB` passes through the proxy, and
               // `DB_STRAIGHT` goes to the database itself.
               hyperdrives: hyperdrives(),
+              // The D1 of the tests, which is of the runtime and of nothing else. The two
+              // names above are Hyperdrive's, so this one is not called `DB` either.
+              d1Databases: { D1: "framework_sql" },
               // `process.env` of the host is not read inside a Worker.
               bindings: saidToTheWorker(),
             },
