@@ -4,7 +4,7 @@ import { defineConfig } from "vitest/config";
 // because the Hyperdrive bindings have to be worked out from `TEST_POSTGRES_URL` before
 // this file is read, and this file is read before anything else runs. A package that is
 // removed takes them with it, and this config stops compiling until they go too.
-import { saidToTheWorker } from "./packages/framework-sql/test/support/needs.js";
+import { coverageFloor, saidToTheWorker } from "./packages/framework-sql/test/support/needs.js";
 import { hyperdrives } from "./packages/framework-sql/test/support/where.js";
 
 const include = ["packages/*/test/**/*.test.ts", "examples/*/test/**/*.test.ts"];
@@ -52,11 +52,16 @@ export default defineConfig({
       provider: "istanbul",
       include: ["packages/*/src/**"],
       reporter: ["text", "lcov"],
+      // The floor is a promise about what ran. A machine with no database skips whole
+      // files, and the code they are the only cover for counts as uncovered; holding the
+      // same floor there turns `npm run check` red for a reason that is not a fault.
+      // `coverageFloor` says which it is and why, and the run that relaxes it has already
+      // said, by name, what it did not run. In CI the address is always there.
       thresholds: {
-        lines: 90,
-        functions: 90,
-        branches: 90,
-        statements: 90,
+        lines: coverageFloor().percent,
+        functions: coverageFloor().percent,
+        branches: coverageFloor().percent,
+        statements: coverageFloor().percent,
       },
     },
   },

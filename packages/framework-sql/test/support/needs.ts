@@ -65,7 +65,9 @@ export function noticeOf(gone: readonly Needs[]): string | undefined {
 export function tellWhatIsMissing(needs: readonly Needs[] = NEEDS): void {
   const notice = noticeOf(missing(needs));
   if (notice === undefined) return;
-  process.stdout.write(`\n${notice}\n`);
+  // And that the floor of the coverage went with them, so the number that follows is not
+  // read as the one the design asks for.
+  process.stdout.write(`\n${notice}\n  the floor of the coverage does not apply here\n`);
 }
 
 /**
@@ -95,5 +97,35 @@ export function saidToTheWorker(needs: readonly Needs[] = NEEDS): Record<string,
     ...Object.fromEntries(needs.map((one) => [one.says, addressOf(one.variable) !== undefined])),
     // Whether this is CI, which decides between skipping a file and failing on it.
     IN_CI: process.env["CI"] === "true",
+  };
+}
+
+/** The floor the coverage is held to, and why it is that one. */
+export interface Floor {
+  readonly percent: number;
+  readonly why: string;
+}
+
+/**
+ * The floor of the coverage, which is a promise about **what ran**.
+ *
+ * With every address there, the whole suite runs and the floor of the design holds: 90% of the source
+ * of every package. With one missing, whole files of tests are skipped, and the code they
+ * are the only cover for counts as uncovered — `framework-sql` alone takes the number from
+ * 99% to 88%. Holding the same floor there would turn `npm run check` red on any machine
+ * without a database, for a reason that is not a fault, and the first thing anybody would
+ * do about it is stop trusting the number.
+ *
+ * It is not a hole, because the floor that matters is the one in CI, and in CI the address
+ * is always there: a job that gives no address fails at `verdictOn`, before any of this.
+ * The run that relaxes the floor is the one that already said, by name, which files it did
+ * not run.
+ */
+export function coverageFloor(needs: readonly Needs[] = NEEDS): Floor {
+  const gone = missing(needs);
+  if (gone.length === 0) return { percent: 90, why: "every address is there" };
+  return {
+    percent: 0,
+    why: `no ${gone.map((one) => one.variable).join(", ")}, so whole files did not run`,
   };
 }
