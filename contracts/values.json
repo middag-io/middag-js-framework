@@ -44,6 +44,7 @@
     "database_permission_denied",
     "database_timeout",
     "database_unavailable",
+    "database_user_unsafe",
     "dir_missing",
     "environment_mismatch",
     "environment_missing",
