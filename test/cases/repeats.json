@@ -1,0 +1,1619 @@
+{
+  "format": 1,
+  "constants": {
+    "api_key_seconds": 86400,
+    "call_deadline_seconds": 30,
+    "event_keep_seconds": 2592000,
+    "provider_key_seconds": 86400
+  },
+  "cases": [
+    {
+      "id": "T01",
+      "name": "a repeat gives the first answer",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "B2"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": true,
+            "body": {
+              "id": "A1"
+            }
+          }
+        }
+      ],
+      "state": {
+        "effects": 1,
+        "evidence": 1
+      }
+    },
+    {
+      "id": "T02",
+      "name": "the same key with another body",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"B\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 409,
+            "code": "idempotency_conflict"
+          }
+        }
+      ],
+      "state": {
+        "effects": 1
+      }
+    },
+    {
+      "id": "T03",
+      "name": "the same key with another customer, author, operation or target is another key",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_b",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "archive_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects/7",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        }
+      ],
+      "state": {
+        "effects": 5
+      }
+    },
+    {
+      "id": "T04",
+      "name": "the process dies inside the transaction",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "crash": "in_transaction",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": "crashed"
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        }
+      ],
+      "state": {
+        "effects": 1,
+        "evidence": 1
+      }
+    },
+    {
+      "id": "T05",
+      "name": "the process dies after the commit and before the answer",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "crash": "committed",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": "crashed"
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": true,
+            "body": {
+              "id": "A1"
+            }
+          }
+        }
+      ],
+      "state": {
+        "effects": 1,
+        "evidence": 1
+      }
+    },
+    {
+      "id": "T06",
+      "name": "who lost the permission does not receive the kept answer",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "auth": false,
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 403,
+            "replayed": false
+          }
+        }
+      ],
+      "state": {
+        "effects": 1
+      }
+    },
+    {
+      "id": "T07",
+      "name": "a refusal that depends on the state frees the key",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 404,
+            "body": {
+              "error": "x"
+            },
+            "effect": false
+          },
+          "expect": {
+            "status": 404
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        }
+      ],
+      "state": {
+        "effects": 1
+      }
+    },
+    {
+      "id": "T08",
+      "name": "a refusal that comes from the request is kept",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 422,
+            "body": {
+              "error": "x"
+            },
+            "effect": false
+          },
+          "expect": {
+            "status": 422,
+            "replayed": false
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 422,
+            "replayed": true,
+            "body": {
+              "error": "x"
+            }
+          }
+        }
+      ],
+      "state": {
+        "effects": 0
+      }
+    },
+    {
+      "id": "T09",
+      "name": "a secret shown once is not kept",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1",
+              "token": "s3"
+            },
+            "secret": ["token"]
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false,
+            "body": {
+              "id": "A1",
+              "token": "s3"
+            }
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1",
+              "token": "s4"
+            },
+            "secret": ["token"]
+          },
+          "expect": {
+            "status": 201,
+            "replayed": true,
+            "body": {
+              "id": "A1"
+            }
+          }
+        }
+      ],
+      "state": {
+        "effects": 1
+      }
+    },
+    {
+      "id": "T10",
+      "name": "no key, or a key in another form",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": null,
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 400,
+            "code": "idempotency_key_required"
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "curta",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 400,
+            "code": "validation_failed"
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "with space 1",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 400,
+            "code": "validation_failed"
+          }
+        }
+      ],
+      "state": {
+        "effects": 0
+      }
+    },
+    {
+      "id": "T11",
+      "name": "twenty-four hours: before, a repeat; after, another request",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        },
+        {
+          "op": "advance",
+          "seconds": 86399
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": true,
+            "body": {
+              "id": "A1"
+            }
+          }
+        },
+        {
+          "op": "advance",
+          "seconds": 2
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "B2"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false,
+            "body": {
+              "id": "B2"
+            }
+          }
+        }
+      ],
+      "state": {
+        "effects": 2
+      }
+    },
+    {
+      "id": "T12",
+      "name": "a key kept for ever has no end, not even after the purge",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "keep": "forever",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        },
+        {
+          "op": "advance",
+          "seconds": 34560000
+        },
+        {
+          "op": "purge"
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "service",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "key-0001",
+          "body": "{\"name\":\"A\"}",
+          "keep": "forever",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": true,
+            "body": {
+              "id": "A1"
+            }
+          }
+        }
+      ],
+      "state": {
+        "effects": 1
+      }
+    },
+    {
+      "id": "T13",
+      "name": "a job with two effects that dies between them and runs again",
+      "steps": [
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "job",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "job_0001/renew",
+          "body": "{\"name\":\"A\"}",
+          "keep": "forever",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "job",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "job_0001/seats",
+          "body": "{\"name\":\"A\"}",
+          "keep": "forever",
+          "crash": "in_transaction",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": "crashed"
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "job",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "job_0001/renew",
+          "body": "{\"name\":\"A\"}",
+          "keep": "forever",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": true,
+            "body": {
+              "id": "A1"
+            }
+          }
+        },
+        {
+          "op": "write",
+          "mode": "together",
+          "actor": "job",
+          "customer": "cus_a",
+          "operation": "create_project",
+          "target": "/projects",
+          "key": "job_0001/seats",
+          "body": "{\"name\":\"A\"}",
+          "keep": "forever",
+          "work": {
+            "status": 201,
+            "body": {
+              "id": "A1"
+            }
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        }
+      ],
+      "state": {
+        "effects": 2,
+        "evidence": 2
+      }
+    },
+    {
+      "id": "T30",
+      "name": "the same notice twice",
+      "steps": [
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": 1,
+          "set": "sent",
+          "body": "v1",
+          "expect": {
+            "status": 200,
+            "applied": true
+          }
+        },
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": 1,
+          "set": "sent",
+          "body": "v1",
+          "expect": {
+            "status": 200,
+            "applied": false
+          }
+        }
+      ],
+      "state": {
+        "effects": 1,
+        "evidence": 1,
+        "jobs": 1,
+        "document": "sent"
+      }
+    },
+    {
+      "id": "T31",
+      "name": "the effect fails, and the provider sends it again",
+      "steps": [
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": 1,
+          "set": "sent",
+          "body": "v1",
+          "fail": "effect",
+          "expect": {
+            "status": 500
+          }
+        },
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": 1,
+          "set": "sent",
+          "body": "v1",
+          "expect": {
+            "status": 200,
+            "applied": true
+          }
+        }
+      ],
+      "state": {
+        "effects": 1,
+        "jobs": 1,
+        "document": "sent"
+      }
+    },
+    {
+      "id": "T32",
+      "name": "the database refuses the id for another reason",
+      "steps": [
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": 1,
+          "set": "sent",
+          "body": "v1",
+          "fail": "storage",
+          "expect": {
+            "status": 500
+          }
+        },
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": 1,
+          "set": "sent",
+          "body": "v1",
+          "expect": {
+            "status": 200,
+            "applied": true
+          }
+        }
+      ],
+      "state": {
+        "effects": 1,
+        "document": "sent"
+      }
+    },
+    {
+      "id": "T33",
+      "name": "the old notice arrives after the new one",
+      "steps": [
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_2",
+          "document": "812",
+          "version": 2,
+          "set": "withdrawn",
+          "body": "v1",
+          "expect": {
+            "status": 200,
+            "applied": true
+          }
+        },
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": 1,
+          "set": "sent",
+          "body": "v1",
+          "expect": {
+            "status": 200,
+            "applied": false
+          }
+        }
+      ],
+      "state": {
+        "effects": 1,
+        "document": "withdrawn"
+      }
+    },
+    {
+      "id": "T34",
+      "name": "the same id from another source is another notice",
+      "steps": [
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": 1,
+          "set": "sent",
+          "body": "v1",
+          "expect": {
+            "status": 200,
+            "applied": true
+          }
+        },
+        {
+          "op": "event",
+          "source": "store",
+          "id": "evt_1",
+          "document": "900",
+          "version": 1,
+          "set": "sent",
+          "body": "v1",
+          "expect": {
+            "status": 200,
+            "applied": true
+          }
+        }
+      ],
+      "state": {
+        "effects": 2
+      }
+    },
+    {
+      "id": "T35",
+      "name": "the same id with another body changes nothing, and warns",
+      "steps": [
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": 1,
+          "set": "sent",
+          "body": "v1",
+          "expect": {
+            "status": 200,
+            "applied": true
+          }
+        },
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": 2,
+          "set": "withdrawn",
+          "body": "v2",
+          "expect": {
+            "status": 200,
+            "applied": false
+          }
+        }
+      ],
+      "state": {
+        "effects": 1,
+        "document": "sent",
+        "warnings": 1
+      }
+    },
+    {
+      "id": "T36",
+      "name": "a notice with no version, repeated three days later: only the record of the id protects",
+      "steps": [
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": null,
+          "set": "sent",
+          "body": "v1",
+          "expect": {
+            "status": 200,
+            "applied": true
+          }
+        },
+        {
+          "op": "advance",
+          "seconds": 259200
+        },
+        {
+          "op": "purge"
+        },
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": null,
+          "set": "sent",
+          "body": "v1",
+          "expect": {
+            "status": 200,
+            "applied": false
+          }
+        }
+      ],
+      "state": {
+        "effects": 1
+      }
+    },
+    {
+      "id": "T40",
+      "name": "sends and repeats",
+      "steps": [
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 201,
+            "replayed": true
+          }
+        }
+      ],
+      "state": {
+        "calls": 1,
+        "document": "sent"
+      }
+    },
+    {
+      "id": "T41",
+      "name": "the other system does it and the answer is lost",
+      "steps": [
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "timeout_done",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 504,
+            "code": "outcome_unknown"
+          }
+        },
+        {
+          "op": "advance",
+          "seconds": 31
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 201,
+            "replayed": true
+          }
+        }
+      ],
+      "state": {
+        "calls": 1,
+        "document": "sent"
+      }
+    },
+    {
+      "id": "T42",
+      "name": "the answer is lost and the query fails too",
+      "steps": [
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "timeout_done",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 504
+          }
+        },
+        {
+          "op": "advance",
+          "seconds": 31
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "down"
+          },
+          "expect": {
+            "status": 504,
+            "code": "outcome_unknown"
+          }
+        },
+        {
+          "op": "advance",
+          "seconds": 31
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 201
+          }
+        }
+      ],
+      "state": {
+        "calls": 1,
+        "document": "sent"
+      }
+    },
+    {
+      "id": "T43",
+      "name": "a day later, the other system has forgotten the key",
+      "steps": [
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "timeout_done",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 504
+          }
+        },
+        {
+          "op": "advance",
+          "seconds": 90000
+        },
+        {
+          "op": "purge"
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 201,
+            "replayed": true
+          }
+        }
+      ],
+      "state": {
+        "calls": 1,
+        "document": "sent"
+      }
+    },
+    {
+      "id": "T44",
+      "name": "the process dies after the intention and before the call",
+      "steps": [
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "crash": "intended",
+          "expect": {
+            "status": "crashed"
+          }
+        },
+        {
+          "op": "advance",
+          "seconds": 31
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 201
+          }
+        }
+      ],
+      "state": {
+        "calls": 1,
+        "document": "sent"
+      }
+    },
+    {
+      "id": "T45",
+      "name": "the process dies after the call and before the write",
+      "steps": [
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "crash": "called",
+          "expect": {
+            "status": "crashed"
+          }
+        },
+        {
+          "op": "advance",
+          "seconds": 31
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 201,
+            "replayed": true
+          }
+        }
+      ],
+      "state": {
+        "calls": 1,
+        "document": "sent"
+      }
+    },
+    {
+      "id": "T46",
+      "name": "the person opens the screen again, with another key",
+      "steps": [
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "timeout_done",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 504
+          }
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0002",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 409,
+            "code": "call_open"
+          }
+        },
+        {
+          "op": "advance",
+          "seconds": 31
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 201
+          }
+        }
+      ],
+      "state": {
+        "calls": 1
+      }
+    },
+    {
+      "id": "T47",
+      "name": "refused there: the same key repeats the refusal, and another key tries again",
+      "steps": [
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "refused",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 422,
+            "replayed": false
+          }
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 422,
+            "replayed": true
+          }
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0002",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        }
+      ],
+      "state": {
+        "calls": 1,
+        "document": "sent"
+      }
+    },
+    {
+      "id": "T48",
+      "name": "double click, with the first call in the air",
+      "steps": [
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "as": "A",
+          "hold": "intended"
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "ok"
+          },
+          "expect": {
+            "status": 409,
+            "code": "idempotency_in_progress",
+            "retry_after": true
+          }
+        },
+        {
+          "op": "resume",
+          "as": "A",
+          "expect": {
+            "status": 201,
+            "replayed": false
+          }
+        }
+      ],
+      "state": {
+        "calls": 1
+      }
+    },
+    {
+      "id": "T49",
+      "name": "the notice of the provider arrives before the screen repeats",
+      "steps": [
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "timeout_done",
+            "query": "down"
+          },
+          "expect": {
+            "status": 504
+          }
+        },
+        {
+          "op": "event",
+          "source": "sign",
+          "id": "evt_1",
+          "document": "812",
+          "version": 1,
+          "set": "sent",
+          "body": "v1",
+          "expect": {
+            "status": 200,
+            "applied": true
+          }
+        },
+        {
+          "op": "call",
+          "actor": "person_1",
+          "customer": "cus_a",
+          "document": "812",
+          "key": "send-0001",
+          "body": "{\"pages\":3}",
+          "provider": {
+            "call": "ok",
+            "query": "down"
+          },
+          "expect": {
+            "status": 201,
+            "replayed": true
+          }
+        }
+      ],
+      "state": {
+        "calls": 1,
+        "document": "sent",
+        "effects": 1
+      }
+    }
+  ]
+}
