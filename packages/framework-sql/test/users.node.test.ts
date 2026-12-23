@@ -57,6 +57,7 @@ async function psql(address: string, args: readonly string[] = []): Promise<stri
 
 describe.skipIf(verdict !== "run")("users.sql", () => {
   const server = new Pool({ connectionString: DATABASE });
+  server.on("error", () => undefined);
 
   async function tidy(): Promise<void> {
     // `with (force)` because a connection left open by a pool that has not been
@@ -168,6 +169,11 @@ describe.skipIf(verdict !== "run")("users.sql", () => {
     for (const one of USERS) {
       await server.query(`alter role ${one} password '${PASSWORD}'`);
       const theirs = new Pool({ connectionString: addressOf(one, NAME) });
+      // `drop database ... with (force)` ends connections from the other side, and one
+      // that is still closing when that happens emits `57P01` with nobody listening —
+      // which takes the process down. The client of this package guards its own pool the
+      // same way, and for the same reason.
+      theirs.on("error", () => undefined);
       try {
         const said = await theirs.query<{ who: string }>("select current_user as who");
         expect(said.rows[0]?.who).toBe(one);
