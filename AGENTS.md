@@ -111,7 +111,9 @@ read by nobody, and the script does not say so: that is its one limit.
 ## Tests
 
 - `vitest.config.ts` has two projects, `node` and `workers`, which run the same files. A
-  file that ends in `.node.test.ts` runs only in `node`.
+  file that ends in `.node.test.ts` runs only in `node`, and one that ends in
+  `.workers.test.ts` runs only in `workers`: it asks for what only that runtime has, such
+  as `cloudflare:test`, and would not load in the other.
 - A test imports its package **by name**, so that `exports` is proved, and **from `src/`**,
   so that the coverage counts what the tests run. A test of one package reads the `dist/` of
   the other, so `npm test` runs `tsc -b` first.
