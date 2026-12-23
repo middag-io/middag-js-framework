@@ -20,7 +20,12 @@ export default tseslint.config(
     // The scripts of the repository run in Node.js, and `globals` is not a dependency here.
     files: ["scripts/**/*.mjs"],
     languageOptions: {
-      globals: { process: "readonly", console: "readonly", Request: "readonly" },
+      globals: {
+        process: "readonly",
+        console: "readonly",
+        Request: "readonly",
+        URL: "readonly",
+      },
     },
   },
   {
@@ -36,6 +41,14 @@ export default tseslint.config(
         { name: "process", message: "a package may not reach Node.js: read a setting instead" },
       ],
     },
+  },
+  {
+    // The one file of a package that is a program and not a library. `framework-sql` is a
+    // runner that a pipeline calls, so it reads its arguments and its environment from
+    // Node.js, and leaves with a code. Everything it does is in `cli.ts`, which is a
+    // library again and stays under the rule above.
+    files: ["packages/framework-sql/src/program/bin.ts"],
+    rules: { "no-restricted-globals": "off" },
   },
   prettier,
 );

@@ -49,6 +49,24 @@ export const AREAS = [
     allow: ["@middag-io/framework", "hono", "@standard-schema/spec"],
   },
   {
+    // The program `framework-sql`, which is a runner a pipeline calls and not a library:
+    // it reads its arguments, its files and its environment from Node.js. The rest of the
+    // package is what a service loads, sees none of this, and keeps the row below. A row
+    // for part of a package is how `log.ts` already sees LogTape alone.
+    area: "packages/framework-sql/src/program",
+    tree: "packages/framework-sql/src",
+    allow: [
+      "@middag-io/framework",
+      "kysely",
+      "pg",
+      "node:crypto",
+      "node:fs",
+      "node:path",
+      "node:url",
+      "node:util",
+    ],
+  },
+  {
     // The only place that sees a database driver. `kysely` builds the query and its types
     // stay in sight; `pg` speaks to Postgres. D1 is a binding of the runtime and is named
     // by no import.

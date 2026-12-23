@@ -1,0 +1,8 @@
+{
+  "//": "The migrations of the framework that were released, by the SHA-256 of their bytes. A database that already ran one cannot run it again, so a file that changed here is a break that no label lets through: write a new migration instead. A new file is added to this list, so that the next change to it is seen. scripts/check-migrations.mjs holds the two the same.",
+  "files": {
+    "d1/0001_framework_environment.sql": "4a491322cfc069d475c3556dabedb3b1f29c003e0e82f2ebcdebe1f60044536c",
+    "postgres/0000_framework_migration.sql": "7a14b033cf8fe8c0ab6cd81e2b3b4f3fc053217f6a8ffda021376dc6c191a5f3",
+    "postgres/0001_framework_environment.sql": "b6c5726348df863e8d894595df01953845e70a36afc4392d830e8b0d5450ea9b"
+  }
+}
