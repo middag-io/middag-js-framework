@@ -439,6 +439,14 @@ export function customersOf<Tables, Db extends Database<Tables>>(
   options: {
     readonly withoutCustomer?: readonly string[] | undefined;
     /**
+     * How a query that goes over every customer is sent, which is a user of its own on
+     * Postgres. Absent, `across()` is refused rather than quietly served by the user of
+     * the routes: that user is held to a customer by the policies, so it would answer the
+     * rows of one customer to a question asked about all of them — a wrong answer that
+     * reads like a right one.
+     */
+    readonly acrossWith?: ((context: Context) => Db) | undefined;
+    /**
      * Off, the filter is not put into the query. It is here for the tests that prove each
      * form of query reads another customer's rows **without** it: a form that still passes
      * with the filter gone was never testing the filter. It is not an option of `openD1`
@@ -458,11 +466,20 @@ export function customersOf<Tables, Db extends Database<Tables>>(
       return boundTo(database, compiler.withPlugin(filterFor({ customerRef, withoutCustomer })));
     },
     across(context: Context, reason: string): Db {
+      const said = reasonOf(reason);
+      const sending = options.acrossWith;
+      if (sending === undefined) {
+        throw new AppError({
+          kind: "not_configured",
+          code: "across_not_available",
+          message: "This store has no credential for queries across every customer.",
+        });
+      }
       context.log.log("info", "database_across", {
-        reason: reasonOf(reason),
+        reason: said,
         actor: context.actor === null ? null : `${context.actor.type}:${context.actor.id}`,
       });
-      return databaseFor(context);
+      return sending(context);
     },
   };
 }

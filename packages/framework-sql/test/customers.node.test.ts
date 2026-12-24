@@ -16,6 +16,7 @@ import type { FilterNeeds, FilterTables, MemoRow } from "../src/testing.js";
 import type { Database, Store } from "../src/client.js";
 import { verdictOn, whyItFailed } from "./support/needs.js";
 import { DATABASE } from "./support/where.js";
+import { asOneUser } from "./support/users.js";
 
 const verdict = verdictOn(DATABASE !== undefined, process.env["CI"] === "true");
 
@@ -34,7 +35,7 @@ const needs: FilterNeeds = {
   transactions: true,
   store(): Promise<Store<FilterTables, Database<FilterTables>>> {
     return openPostgres<FilterTables>({
-      address,
+      ...asOneUser(address),
       timeoutMs: 5_000,
       withoutCustomer: WITHOUT_CUSTOMER,
     });
