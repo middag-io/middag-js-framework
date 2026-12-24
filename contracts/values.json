@@ -35,6 +35,7 @@
   "codes": [
     "access_list_too_long",
     "access_person_missing",
+    "across_not_available",
     "across_reason_missing",
     "body_too_large",
     "code_invalid",

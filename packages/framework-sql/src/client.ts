@@ -69,7 +69,17 @@ export interface Customers<Tables, Db extends Database<Tables> = Database<Tables
  * has. `middag-io/middag-js-framework#17` adds the value for a Postgres whose policies
  * refuse the row as well, so a `switch` over this needs a default case.
  */
-export type Barrier = "filter_only";
+/**
+ * What keeps the customers apart in one database.
+ *
+ * `users_apart` is the shape `middag-io/middag-js-framework#18` asks for: the service
+ * connects as a user that owns nothing, and the tables of the framework are read by a
+ * second user that the routes never hold. `same_user` is for a provider that will not let
+ * a project make users — every table is forced, and the `README.md` says what that does
+ * not stop. `filter_only` is D1, which has no policies at all, and there the filter is the
+ * whole protection.
+ */
+export type Barrier = "users_apart" | "same_user" | "filter_only";
 
 /** A database as a project holds it: never one database, but the way to ask for one. */
 export interface Store<Tables, Db extends Database<Tables> = Database<Tables>> {

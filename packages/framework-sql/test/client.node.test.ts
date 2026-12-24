@@ -32,6 +32,9 @@ import {
 import { freshDatabase } from "./support/postgres.js";
 import { verdictOn, whyItFailed } from "./support/needs.js";
 import { DATABASE } from "./support/where.js";
+import { asOneUser } from "./support/users.js";
+import { createContext, secret } from "@middag-io/framework";
+import { memoryLogger } from "@middag-io/framework/testing";
 
 const verdict = verdictOn(DATABASE !== undefined, process.env["CI"] === "true");
 
@@ -140,7 +143,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
   });
 
   async function store(timeoutMs = 5_000) {
-    return openPostgres<Tables>({ address, timeoutMs });
+    return openPostgres<Tables>({ ...asOneUser(address), timeoutMs });
   }
 
   async function rowsNow(): Promise<string[]> {
@@ -280,7 +283,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
 
   test("a step of another client is refused", async () => {
     const one = await store();
-    const other = await openPostgres<Tables>({ address, timeoutMs: 5_000 });
+    const other = await openPostgres<Tables>({ ...asOneUser(address), timeoutMs: 5_000 });
     const theirs = other.database.expectRows(
       other.database.query.updateTable("note").set({ text: "x" }).where("id", "=", "n1"),
       1,
@@ -609,6 +612,45 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
     expect(await rowsNow()).toEqual(["one", "two"]);
   });
 
+  describe("the users the store was opened with", () => {
+    test("three credentials is users apart, which is where across exists", async () => {
+      const store = await openPostgres<Tables>({ ...asOneUser(address), timeoutMs: 5_000 });
+      expect(store.barrier).toBe("users_apart");
+    });
+
+    test("one user for everything says so, and the README says what it does not stop", async () => {
+      // For a provider that will not let a project make users. The barrier is named for
+      // what it is, so a service can read it and a person can see it in a health answer:
+      // calling it `users_apart` here would be the one lie that matters.
+      const store = await openPostgres<Tables>({
+        app: secret(address),
+        framework: "same_user",
+        timeoutMs: 5_000,
+      });
+      expect(store.barrier).toBe("same_user");
+    });
+
+    test("without the credential for it, across is refused and not quietly served", async () => {
+      // The user of the routes is held to its customer by the policies. Serving a query
+      // asked about **every** customer with that user would answer the rows of one — a
+      // wrong answer that reads exactly like a right one.
+      const store = await openPostgres<Tables>({
+        app: secret(address),
+        framework: secret(address),
+        timeoutMs: 5_000,
+      });
+      const log = memoryLogger();
+      const context = createContext({ requestId: "r1", origin: "job", log });
+      const refused = await refusedBy(async () =>
+        Promise.resolve(store.customers.across(context, "the nightly count")),
+      );
+      expect(refused.code).toBe("across_not_available");
+      expect(refused.kind).toBe("not_configured");
+      // And nothing was written about a query that never ran.
+      expect(log.lines.map((one) => one["event"])).not.toContain("database_across");
+    });
+  });
+
   test("the health check answers for a database that is there", async () => {
     const { health } = await store();
     expect(health.map((one) => one.name)).toEqual(["database"]);
@@ -617,7 +659,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
 
   test("the health check answers failed for one that is not", async () => {
     const { health } = await openPostgres<Tables>({
-      address: "postgres://nobody:nothing@127.0.0.1:1/none",
+      ...asOneUser("postgres://nobody:nothing@127.0.0.1:1/none"),
       timeoutMs: 500,
     });
     expect(await health[0]?.run(new AbortController().signal)).toBe("failed");

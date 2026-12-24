@@ -17,20 +17,17 @@ test("the entry answers by its name, and is the same thing", () => {
   // Both halves matter. Reached by name alone, the coverage of this file would read as
   // nought and nobody would know which of its lines is never run; from the source alone,
   // a name missing from `exports` would be found by whoever installed the package.
-  expect(Object.keys(published).sort()).toEqual(
-    [
-      // The frame itself.
-      "allHeld",
-      "checked",
-      "looking",
-      "notHere",
-      "whatFailed",
-      // And the suites written in it, which are the reason the entry is published at all.
-      "WITHOUT_CUSTOMER",
-      "theFilterByCustomer",
-      "withoutTheFilter",
-    ].sort(),
-  );
+  expect(Object.keys(published).sort()).toEqual([
+    "WITHOUT_CUSTOMER",
+    "allHeld",
+    "checked",
+    "looking",
+    "notHere",
+    "theFilterByCustomer",
+    "theSecondBarrier",
+    "whatFailed",
+    "withoutTheFilter",
+  ]);
   expect(published.allHeld([published.checked("one", true, "it did")])).toBe(true);
   expect(allHeld([checked("one", true, "it did")])).toBe(true);
 });

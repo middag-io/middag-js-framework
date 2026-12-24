@@ -13,7 +13,7 @@ import { Pool } from "pg";
 import type { PoolClient } from "pg";
 import type { Context } from "@middag-io/framework";
 import { AppError } from "@middag-io/framework";
-import type { HealthCheck, HealthStatus } from "@middag-io/framework";
+import type { HealthCheck, HealthStatus, Secret } from "@middag-io/framework";
 import type { Database, PostgresDatabase, Statement, Store, StoreOptions } from "./client.js";
 import { customersOf } from "./customers.js";
 import { ofContext, onePerCall } from "./lending.js";
@@ -144,6 +144,13 @@ export async function inOneTransaction<T>(
   options: StoreOptions,
   work: (send: Send, doom: (error: unknown) => void) => Promise<T>,
   now: () => number = Date.now,
+  /**
+   * The customer this transaction belongs to, which the policies of the database compare
+   * each row against. Empty is a transaction of no customer, and under the policies of
+   * `middag-io/middag-js-framework#17` it reads **nothing**: that is the answer a query
+   * that forgot the customer is meant to get.
+   */
+  customerRef: string = "",
 ): Promise<T> {
   const clock: Clock = { startedAt: now(), timeoutMs: options.timeoutMs };
   const doing: Doing = { when: "before_commit", connectionLost: false };
@@ -177,10 +184,20 @@ export async function inOneTransaction<T>(
     // `transaction_timeout` sits a second above our own on purpose: when the two are equal
     // Postgres closes the connection instead of stopping the query, and a closed connection
     // says less than a stopped query does.
+    // One trip, and **one statement**: the limits and the customer together.
+    //
+    // `set_config(..., true)` is `set local` written as a function, so it ends with the
+    // transaction — which is what keeps a connection from carrying one customer back to
+    // the pool and handing it to the next. It is written this way rather than as four
+    // `set local` because a statement that carries a parameter cannot be one of several
+    // in a trip, and the customer **has** to be a parameter: it is a value that arrived
+    // from outside, and the only place it may be read is as data.
     await client.query(
-      `set local statement_timeout = ${left}; ` +
-        `set local idle_in_transaction_session_timeout = ${left}; ` +
-        `set local transaction_timeout = ${options.timeoutMs + 1000}`,
+      `select set_config('statement_timeout', $1, true),
+              set_config('idle_in_transaction_session_timeout', $1, true),
+              set_config('transaction_timeout', $2, true),
+              set_config('framework.customer_ref', $3, true)`,
+      [String(left), String(options.timeoutMs + 1000), customerRef],
     );
 
     // What went wrong first, whether or not the project caught it. A transaction that
@@ -401,25 +418,43 @@ export interface PostgresStore<Tables> extends Store<Tables, PostgresDatabase<Ta
   readonly health: readonly HealthCheck[];
 }
 
+/** How a store is opened, with one address for each user that has one. */
+export interface PostgresOptions extends StoreOptions {
+  /** The user of the routes. It owns nothing and never leaves its customer. */
+  app: Secret;
+  /**
+   * The user of the tables of the framework, which are read before anybody knows the
+   * customer. `same_user` is for a provider that will not let a project make users: then
+   * everything is one user, every table is forced, and `across()` does not exist.
+   */
+  framework: Secret | "same_user";
+  /** Only for a service that uses `customers.across()`. */
+  across?: Secret;
+  /** Which runtime to behave as. Only a test says it; everything else is measured. */
+  runtime?: "worker" | "node";
+}
+
 /**
- * The store of a database, as middag-io/middag-js-framework#13 leaves it, with the Worker
- * of middag-io/middag-js-framework#26 beside it.
+ * The store of a database, with the users of middag-io/middag-js-framework#18.
  *
- * It is not exported yet: middag-io/middag-js-framework#18 gives it its final signature,
- * with the three users, and middag-io/middag-js-framework#15 the filter by customer. Until
- * then only the tests of this package use it.
+ * **Three addresses and not one.** The user of the routes is held to its customer by the
+ * policies of middag-io/middag-js-framework#17, which is what makes the second barrier a
+ * barrier; the tables of the framework have to be read before anybody knows which customer
+ * this is, so they are read by a user of their own; and a query that really does go over
+ * every customer says so by holding a third credential that the routes never see. One
+ * address for all three would make each of those a matter of remembering.
  */
 export async function openPostgres<Tables>(
-  options: StoreOptions & {
-    address: string;
-    /** Which runtime to behave as. Only a test says it; everything else is measured. */
-    runtime?: "worker" | "node";
-  },
+  options: PostgresOptions,
 ): Promise<PostgresStore<Tables>> {
   const worker = options.runtime === undefined ? inWorker() : options.runtime === "worker";
   // Before anything is opened: a limit that cannot hold is not a limit, and finding that
   // out on the first slow query would be finding it out in front of a customer.
   if (worker) refuseLongLimit(options.timeoutMs);
+
+  const sameUser = options.framework === "same_user";
+  const appAddress = options.app.reveal();
+  const acrossAddress = options.across?.reveal();
 
   const compiler = compilerOf<Tables>();
   // Identity, and nothing else: it is what tells a step of this store from a step of
@@ -427,10 +462,19 @@ export async function openPostgres<Tables>(
   // here is accepted by the database of any context of it.
   const mine = {};
 
-  const open = async (): Promise<Closes> => openThroughHyperdrive(options.address);
-  const alone: Lends = worker ? onePerCall(open) : fromPool(poolFor(options.address));
-  const forContext = (context: Context): Lends =>
-    worker ? ofContext(context, options.address, open) : alone;
+  /** One way of getting a connection, for one address. */
+  const lending = (address: string): { alone: Lends; forContext: (c: Context) => Lends } => {
+    const open = async (): Promise<Closes> => openThroughHyperdrive(address);
+    const alone: Lends = worker ? onePerCall(open) : fromPool(poolFor(address));
+    return {
+      alone,
+      forContext: (context: Context) => (worker ? ofContext(context, address, open) : alone),
+    };
+  };
+
+  const asApp = lending(appAddress);
+  const asAcross = acrossAddress === undefined ? undefined : lending(acrossAddress);
+  const alone = asApp.alone;
 
   const health: readonly HealthCheck[] = [
     {
@@ -447,17 +491,31 @@ export async function openPostgres<Tables>(
   ];
 
   const inContext = (context: Context): PostgresDatabase<Tables> =>
-    storeOn<Tables>(compiler, mine, forContext(context), options);
+    // The customer of the context, or empty when it carries none. Empty is not a hole:
+    // under the policies it reads nothing, which is the answer a query of no customer is
+    // meant to get. `customerOf` refuses instead, and refusing is for the filter to do
+    // where a customer is required, not for every transaction a context ever opens.
+    storeOn<Tables>(compiler, mine, asApp.forContext(context), options, context.customerRef ?? "");
+  const acrossIn =
+    asAcross === undefined
+      ? undefined
+      : (context: Context): PostgresDatabase<Tables> =>
+          storeOn<Tables>(
+            compiler,
+            mine,
+            asAcross.forContext(context),
+            options,
+            context.customerRef ?? "",
+          );
 
   return {
-    // Until middag-io/middag-js-framework#17 the policies are not there, so what this
-    // store has is the filter and nothing underneath it, the same as D1.
-    barrier: "filter_only",
+    barrier: sameUser ? "same_user" : "users_apart",
     // Per context, and not one database kept: on a Worker the connection a query goes on
     // is the one that context is lending, and a database made once would be of the first
     // context that asked.
     customers: customersOf<Tables, PostgresDatabase<Tables>>(inContext, compiler, {
       withoutCustomer: options.withoutCustomer,
+      ...(acrossIn === undefined ? {} : { acrossWith: acrossIn }),
     }),
     database: storeOn<Tables>(compiler, mine, alone, options),
     inContext,
@@ -471,49 +529,68 @@ function storeOn<Tables>(
   mine: object,
   lends: Lends,
   options: StoreOptions,
+  customerRef: string = "",
 ): PostgresDatabase<Tables> {
   return {
     query: compiler,
     async run<Q extends Compilable<unknown>>(query: Q): Promise<InferResult<Q>> {
-      return inOneTransaction(lends, options, async (send) => {
-        const answered = await send(query.compile());
-        return answered.rows as InferResult<Q>;
-      });
+      return inOneTransaction(
+        lends,
+        options,
+        async (send) => {
+          const answered = await send(query.compile());
+          return answered.rows as InferResult<Q>;
+        },
+        Date.now,
+        customerRef,
+      );
     },
     expectRows(query: Compilable<unknown>, rows: number, code?: string): Statement {
       return heldStep(mine, { write: query, rows, code: code ?? "rows_unexpected" });
     },
     async atomic(steps: readonly (Compilable<unknown> | Statement)[]): Promise<void> {
-      await inOneTransaction(lends, options, async (send, doom) => {
-        await databaseOn<Tables>(compiler, mine, send, doom).atomic(steps);
-      });
+      await inOneTransaction(
+        lends,
+        options,
+        async (send, doom) => {
+          await databaseOn<Tables>(compiler, mine, send, doom).atomic(steps);
+        },
+        Date.now,
+        customerRef,
+      );
     },
     async transaction<T>(work: (tx: Database<Tables>) => Promise<T>): Promise<T> {
-      return inOneTransaction(lends, options, async (send, doom) => {
-        let open = true;
-        const inside = databaseOn<Tables>(
-          compiler,
-          mine,
-          async (query) => {
-            // A `tx` kept past its `transaction()` would send on a connection that is back
-            // in the pool, and so into somebody else's transaction.
-            if (!open) {
-              throw new AppError({
-                kind: "internal",
-                code: "transaction_ended",
-                message: "This transaction has ended, and nothing more can be sent on it.",
-              });
-            }
-            return send(query);
-          },
-          doom,
-        );
-        try {
-          return await work(inside);
-        } finally {
-          open = false;
-        }
-      });
+      return inOneTransaction(
+        lends,
+        options,
+        async (send, doom) => {
+          let open = true;
+          const inside = databaseOn<Tables>(
+            compiler,
+            mine,
+            async (query) => {
+              // A `tx` kept past its `transaction()` would send on a connection that is back
+              // in the pool, and so into somebody else's transaction.
+              if (!open) {
+                throw new AppError({
+                  kind: "internal",
+                  code: "transaction_ended",
+                  message: "This transaction has ended, and nothing more can be sent on it.",
+                });
+              }
+              return send(query);
+            },
+            doom,
+          );
+          try {
+            return await work(inside);
+          } finally {
+            open = false;
+          }
+        },
+        Date.now,
+        customerRef,
+      );
     },
   };
 }

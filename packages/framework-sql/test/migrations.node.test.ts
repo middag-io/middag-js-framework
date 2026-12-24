@@ -86,6 +86,7 @@ describe.skipIf(verdict !== "run")("the runner", () => {
       "framework 0002_framework_customer_access.sql",
       "framework 0003_framework_setting.sql",
       "framework 0004_framework_protect.sql",
+      "framework 0005_framework_internal.sql",
       "project 0001_customer.sql",
     ]);
     expect(await tablesOf(url)).toEqual([
@@ -116,6 +117,7 @@ describe.skipIf(verdict !== "run")("the runner", () => {
       { source: "framework", number: 2, state: "done" },
       { source: "framework", number: 3, state: "done" },
       { source: "framework", number: 4, state: "done" },
+      { source: "framework", number: 5, state: "done" },
       { source: "project", number: 1, state: "done" },
     ]);
   });
@@ -145,6 +147,7 @@ describe.skipIf(verdict !== "run")("the runner", () => {
       "framework 0002_framework_customer_access.sql",
       "framework 0003_framework_setting.sql",
       "framework 0004_framework_protect.sql",
+      "framework 0005_framework_internal.sql",
       "project 0001_customer.sql",
     ]);
     expect(report.applied).toEqual([]);
@@ -192,7 +195,7 @@ describe.skipIf(verdict !== "run")("the runner", () => {
           url,
           "select count(*) as count from framework_migration",
         );
-        expect(ledger[0]?.count, "five of the framework and two of the project").toBe("7");
+        expect(ledger[0]?.count, "six of the framework and two of the project").toBe("8");
         expect(both.some((end) => end.status === "fulfilled")).toBe(true);
       }
     },
@@ -440,7 +443,7 @@ describe.skipIf(verdict !== "run")("the runner", () => {
 
     const empty = await readState(options(url, dir, { plan: true }));
     expect(empty.already).toEqual([]);
-    expect(namesOf(empty.pending)).toHaveLength(6);
+    expect(namesOf(empty.pending)).toHaveLength(7);
     expect(await tablesOf(url)).toEqual([]);
 
     await migrate(options(url, dir));
@@ -451,6 +454,7 @@ describe.skipIf(verdict !== "run")("the runner", () => {
       "framework_customer_access",
       "framework_setting",
       "framework_protect",
+      "framework_internal",
       "customer",
     ]);
     expect(full.pending).toEqual([]);
