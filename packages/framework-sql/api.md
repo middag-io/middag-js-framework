@@ -12,6 +12,7 @@ import type { HealthCheck } from '@middag-io/framework';
 import type { InferResult } from 'kysely';
 import { Insertable } from 'kysely';
 import type { Kysely } from 'kysely';
+import type { Logger } from '@middag-io/framework';
 import type { Secret } from '@middag-io/framework';
 import { Selectable } from 'kysely';
 import { sql } from 'kysely';
@@ -87,6 +88,7 @@ export interface PostgresOptions extends StoreOptions {
     across?: Secret;
     app: Secret;
     framework: Secret | "same_user";
+    log?: Logger;
     runtime?: "worker" | "node";
 }
 

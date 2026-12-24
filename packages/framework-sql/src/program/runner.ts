@@ -622,6 +622,16 @@ export async function migrate(options: RunnerOptions): Promise<MigrationReport |
       applied.push(file);
     }
     if (options.users !== undefined) await settleUsers(client, options.users);
+    // `force row level security` holds for the owner, and the owner is who runs this.
+    // Without the mark, a protected table refuses an insert outright and lets an `update`
+    // change nothing while saying nothing — measured, and in **both** modes, not only
+    // where there is one user. The mark says what this connection is, and the policy that
+    // listens is made for this role alone.
+    //
+    // **In the connection, and not with `set local`.** A file whose first line is
+    // `-- no-transaction` runs outside one, and a `set local` there is gone before its
+    // first statement. This connection belongs to `migrate` and to nothing else.
+    await client.query("select set_config('framework.migration', 'yes', false)");
     for (const file of pending.filter((one) => one.source === "project")) {
       if (held !== undefined) await stillOurs(client, held, file.file);
       await apply(client, file);

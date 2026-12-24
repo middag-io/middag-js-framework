@@ -8,6 +8,7 @@
     "postgres/0002_framework_customer_access.sql": "2cba9b1a89e4060a87fbe65db0cb47493c8915dca52893054d33a9b15e4ee35c",
     "postgres/0003_framework_setting.sql": "7a3bff1b7a750b10499bb6c413caf56fe585eddf19c6edea82ec9a01c59fe5eb",
     "postgres/0004_framework_protect.sql": "cbd93fd01c5d74c93d5edacd60eae6a55cdb6d919ab0e40b1d7440e36d34549e",
-    "postgres/0005_framework_internal.sql": "63178d115ec8b8269ca92b12f73b4e92b3da92755eed0f32f455aee5d13c6885"
+    "postgres/0005_framework_internal.sql": "63178d115ec8b8269ca92b12f73b4e92b3da92755eed0f32f455aee5d13c6885",
+    "postgres/0006_one_user_for_everything.sql": "cf52fa8c1f2a4c43a49ba9aa32f04db5b3da0faedd2b9c35c25b39aea8c346a4"
   }
 }
