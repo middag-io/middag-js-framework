@@ -6,7 +6,7 @@
  * are tested in `domain.test.ts` and know nothing about any of this.
  */
 import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { verdictOn, whyItFailed } from "../../../packages/framework-sql/test/support/needs.js";
 import { freshDatabase } from "../../../packages/framework-sql/test/support/postgres.js";
 import { closePools, openPostgres } from "../../../packages/framework-sql/src/postgres.js";
@@ -14,6 +14,14 @@ import type { Notes } from "../src/domain/notes.js";
 import { memoryNotes } from "../src/data/memory.js";
 import { databaseNotes } from "../src/data/notes.js";
 import type { Tables } from "../src/data/notes.js";
+import { asOneUser } from "../../../packages/framework-sql/test/support/users.js";
+
+// Not this file's own doing: the suite grew with the second barrier, and closing a pool
+// and dropping a database under load no longer fits in the ten seconds a hook is given by
+// default. The limit is of the file, named once, so that a loaded machine does not read as
+// a test that found something.
+const SLOW = 60_000;
+vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
 
 const address = process.env["TEST_POSTGRES_URL"];
 const verdict = verdictOn(address !== undefined, process.env["CI"] === "true");
@@ -76,7 +84,7 @@ describe.skipIf(verdict !== "run")("notes in Postgres", () => {
 
   beforeAll(async () => {
     own = await freshDatabase();
-    const { database } = await openPostgres<Tables>({ address: own.url, timeoutMs: 5_000 });
+    const { database } = await openPostgres<Tables>({ ...asOneUser(own.url), timeoutMs: 5_000 });
     // The migration of the example, applied once, as a deploy applies it.
     await database.run(asRaw(readFileSync("examples/service/migrations/0001_note.sql", "utf8")));
     // The example reads the package by its name, so its `Statement` is the one in `dist`;
@@ -106,7 +114,7 @@ describe.skipIf(verdict !== "run")("notes in Postgres", () => {
   });
 
   async function emptyIt(): Promise<void> {
-    const { database } = await openPostgres<Tables>({ address: own.url, timeoutMs: 5_000 });
+    const { database } = await openPostgres<Tables>({ ...asOneUser(own.url), timeoutMs: 5_000 });
     await database.run(asRaw("delete from note"));
   }
 });

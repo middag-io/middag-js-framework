@@ -1,6 +1,7 @@
 // The database client: one shape over Postgres and over D1, with the difference between
 // them in the type and never hidden. `middag-io/middag-js-framework#13` makes the Postgres
 // side of it, and `middag-io/middag-js-framework#14` the D1 one.
+import type { Context, HealthCheck } from "@middag-io/framework";
 import type { Compilable, InferResult, Kysely } from "kysely";
 
 declare const statement: unique symbol;
@@ -42,6 +43,49 @@ export interface Database<Tables> {
  */
 export interface PostgresDatabase<Tables> extends Database<Tables> {
   transaction<T>(work: (tx: Database<Tables>) => Promise<T>): Promise<T>;
+}
+
+/**
+ * The databases of a store: one customer's, or every customer's.
+ *
+ * A project never holds a database that belongs to nobody. It asks for the one of the
+ * customer in hand, and the filter is in every query of it; or it says, in words that go
+ * to the log, that this piece of work is of every customer at once.
+ */
+export interface Customers<Tables, Db extends Database<Tables> = Database<Tables>> {
+  /** The database of the customer of this context. `customer_required` when it has none. */
+  for(context: Context): Db;
+  /**
+   * Every customer, for a job or a list of the operator. The reason is written in the log
+   * with the request and the actor, and an empty one is refused.
+   */
+  across(context: Context, reason: string): Db;
+}
+
+/**
+ * What stops a query that forgot the customer.
+ *
+ * `filter_only` is the filter of this package and nothing underneath it, which is what D1
+ * has. `middag-io/middag-js-framework#17` adds the value for a Postgres whose policies
+ * refuse the row as well, so a `switch` over this needs a default case.
+ */
+/**
+ * What keeps the customers apart in one database.
+ *
+ * `users_apart` is the shape `middag-io/middag-js-framework#18` asks for: the service
+ * connects as a user that owns nothing, and the tables of the framework are read by a
+ * second user that the routes never hold. `same_user` is for a provider that will not let
+ * a project make users — every table is forced, and the `README.md` says what that does
+ * not stop. `filter_only` is D1, which has no policies at all, and there the filter is the
+ * whole protection.
+ */
+export type Barrier = "users_apart" | "same_user" | "filter_only";
+
+/** A database as a project holds it: never one database, but the way to ask for one. */
+export interface Store<Tables, Db extends Database<Tables> = Database<Tables>> {
+  readonly barrier: Barrier;
+  readonly customers: Customers<Tables, Db>;
+  readonly health: readonly HealthCheck[];
 }
 
 /** What a store needs before it knows which database it is. */

@@ -11,6 +11,7 @@ import { AppError, isAppError } from "@middag-io/framework";
 import { readMigrations } from "./migrations.js";
 import type { MigrationFile } from "./migrations.js";
 import { migrate, readState } from "./runner.js";
+import type { Users } from "./runner.js";
 
 /** Where the program writes. A test gives its own and reads what came out. */
 export interface Console {
@@ -34,8 +35,10 @@ const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const USAGE = `framework-sql <command>
 
   migrate --environment <name> [--dir migrations] [--wait 60] [--plan]
+          [--users apart|same_user --app <role> [--framework <role>] [--across <role>]]
       Applies, on Postgres, what is missing. --plan says what would run and
-      changes nothing.
+      changes nothing. --users says, once, which roles users.sql made; a name
+      that changes afterwards is refused, never written over.
   status [--environment <name>] [--dir migrations]
       The files applied, the missing ones and the environment.
   add-d1 --dir <folder>
@@ -63,6 +66,61 @@ function nameOf(given: string | undefined): string {
     );
   }
   return given;
+}
+
+/** A role of the database, which goes into SQL that a migration runs. */
+const ROLE = /^[a-z_][a-z0-9_]{0,62}$/;
+
+/**
+ * The users, when the run was told them. With `same_user` there is one role for the three,
+ * and naming a second one is a contradiction rather than something to pick a winner from.
+ */
+function usersOf(values: {
+  users?: string | undefined;
+  app?: string | undefined;
+  framework?: string | undefined;
+  across?: string | undefined;
+}): Users | undefined {
+  if (values.users === undefined) {
+    if (values.app !== undefined || values.framework !== undefined || values.across !== undefined) {
+      invalid("users_missing", "--app, --framework and --across are read with --users.");
+    }
+    return undefined;
+  }
+  if (values.users !== "apart" && values.users !== "same_user") {
+    invalid("users_invalid", "--users is apart or same_user.");
+  }
+  const app = values.app;
+  if (app === undefined) invalid("users_missing", "--users needs --app, the role of the service.");
+  // The three that name a role, and not every option the program was given: `--dir` is a
+  // folder and reading it as a role is how this refused every run that had one.
+  for (const [what, name] of [
+    ["app", values.app],
+    ["framework", values.framework],
+    ["across", values.across],
+  ] as const) {
+    if (name === undefined) continue;
+    if (!ROLE.test(name)) {
+      invalid("users_invalid", `--${what} is a role of the database, and this one is not.`);
+    }
+  }
+  if (values.users === "same_user") {
+    for (const [what, name] of [
+      ["framework", values.framework],
+      ["across", values.across],
+    ] as const) {
+      if (name !== undefined && name !== app) {
+        invalid("users_invalid", `--users same_user has one role, and --${what} names another.`);
+      }
+    }
+    return { mode: "same_user", app, framework: app, across: app };
+  }
+  return {
+    mode: "apart",
+    app,
+    framework: values.framework ?? invalid("users_missing", "--users apart needs --framework."),
+    across: values.across ?? invalid("users_missing", "--users apart needs --across."),
+  };
 }
 
 function urlOf(environment: Environment): string {
@@ -147,6 +205,10 @@ async function runMigrate(
     dir?: string | undefined;
     wait?: string | undefined;
     plan?: boolean | undefined;
+    users?: string | undefined;
+    app?: string | undefined;
+    framework?: string | undefined;
+    across?: string | undefined;
   },
   environment: Environment,
   console: Console,
@@ -157,6 +219,7 @@ async function runMigrate(
     ...foldersOf(values),
     waitSeconds: waitOf(values.wait),
     plan: values.plan === true,
+    users: usersOf(values),
   });
 
   if (values.plan === true) {
@@ -216,6 +279,10 @@ export async function main(
         dir: { type: "string" },
         wait: { type: "string" },
         plan: { type: "boolean" },
+        users: { type: "string" },
+        app: { type: "string" },
+        framework: { type: "string" },
+        across: { type: "string" },
         help: { type: "boolean" },
       },
     }));

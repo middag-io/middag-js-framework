@@ -149,6 +149,29 @@ describe("the program, before it opens anything", () => {
     ]);
   });
 
+  test("--users is read whole, or refused by name", async () => {
+    const nowhere = { DATABASE_OWNER_URL: "postgres://nobody@127.0.0.1:1/none" };
+    const cases: readonly (readonly [readonly string[], string])[] = [
+      [["--app", "svc"], "users_missing"],
+      [["--users", "neither"], "users_invalid"],
+      [["--users", "apart"], "users_missing"],
+      [["--users", "apart", "--app", "Not A Role"], "users_invalid"],
+      [["--users", "apart", "--app", "svc"], "users_missing"],
+      [["--users", "apart", "--app", "svc", "--framework", "fw"], "users_missing"],
+      // One role for the three, and a second name is a contradiction, not a choice.
+      [["--users", "same_user", "--app", "svc", "--framework", "other"], "users_invalid"],
+      [["--users", "same_user", "--app", "svc", "--across", "other"], "users_invalid"],
+    ];
+    for (const [args, code] of cases) {
+      const heard = said();
+      expect(
+        await main(["migrate", "--environment", "test", ...args], heard, nowhere),
+        args.join(" "),
+      ).toBe(1);
+      expect(heard.errors.join("\n"), args.join(" ")).toContain(code);
+    }
+  });
+
   test("add-d1 without a folder is refused", async () => {
     const heard = said();
     expect(await main(["add-d1"], heard, {})).toBe(1);
@@ -313,6 +336,69 @@ describe.skipIf(verdict !== "run")("the program, against a database", () => {
         await main(["migrate", "--environment", "test", "--dir", dir, "--plan"], plan, environment),
       ).toBe(0);
       expect(plan.lines.join("\n")).toContain("nothing to apply");
+    },
+    SLOW,
+  );
+
+  test(
+    "--users writes the roles once, and one role serves for the three with same_user",
+    async () => {
+      const url = await database();
+      const environment = { DATABASE_OWNER_URL: url };
+      const dir = folderOf({});
+
+      const heard = said();
+      expect(
+        await main(
+          [
+            "migrate",
+            "--environment",
+            "test",
+            "--dir",
+            dir,
+            "--users",
+            "same_user",
+            "--app",
+            "one_of_them",
+          ],
+          heard,
+          environment,
+        ),
+      ).toBe(0);
+
+      expect(
+        (
+          await ask<{ said: string }>(
+            url,
+            "select key || '=' || value as said from framework_setting order by key",
+          )
+        ).map((row) => row.said),
+      ).toEqual([
+        "user_across=one_of_them",
+        "user_app=one_of_them",
+        "user_framework=one_of_them",
+        "users=same_user",
+      ]);
+
+      // And the same run again, with the same names, is not a change.
+      const again = said();
+      expect(
+        await main(
+          [
+            "migrate",
+            "--environment",
+            "test",
+            "--dir",
+            dir,
+            "--users",
+            "same_user",
+            "--app",
+            "one_of_them",
+          ],
+          again,
+          environment,
+        ),
+      ).toBe(0);
     },
     SLOW,
   );

@@ -31,6 +31,7 @@ import { verdictOn, whyItFailed } from "./support/needs.js";
 import type { Fault } from "./support/proxy.js";
 import type { Finding } from "./support/session.js";
 import type { Sent } from "./support/wire.js";
+import { asOneUser } from "./support/users.js";
 
 const said = env as unknown as {
   HAS_DATABASE?: boolean;
@@ -226,7 +227,7 @@ describe.skipIf(verdict !== "run")("from a Worker, through Hyperdrive", () => {
     const { memoryLogger } = await import("@middag-io/framework/testing");
 
     const store = await openPostgres<{ note_of_worker: { id: string; text: string } }>({
-      address: said.DB.connectionString,
+      ...asOneUser(said.DB.connectionString),
       timeoutMs: 2000,
       runtime: "worker",
     });

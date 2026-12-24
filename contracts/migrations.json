@@ -5,6 +5,9 @@
     "d1/0002_framework_customer_access.sql": "584f50d2abc90d00ea4ed048b3d0d366e3d4a16291ee40a74628b6c6e27224ed",
     "postgres/0000_framework_migration.sql": "7a14b033cf8fe8c0ab6cd81e2b3b4f3fc053217f6a8ffda021376dc6c191a5f3",
     "postgres/0001_framework_environment.sql": "b6c5726348df863e8d894595df01953845e70a36afc4392d830e8b0d5450ea9b",
-    "postgres/0002_framework_customer_access.sql": "2cba9b1a89e4060a87fbe65db0cb47493c8915dca52893054d33a9b15e4ee35c"
+    "postgres/0002_framework_customer_access.sql": "2cba9b1a89e4060a87fbe65db0cb47493c8915dca52893054d33a9b15e4ee35c",
+    "postgres/0003_framework_setting.sql": "7a3bff1b7a750b10499bb6c413caf56fe585eddf19c6edea82ec9a01c59fe5eb",
+    "postgres/0004_framework_protect.sql": "cbd93fd01c5d74c93d5edacd60eae6a55cdb6d919ab0e40b1d7440e36d34549e",
+    "postgres/0005_framework_internal.sql": "63178d115ec8b8269ca92b12f73b4e92b3da92755eed0f32f455aee5d13c6885"
   }
 }

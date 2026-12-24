@@ -1,0 +1,506 @@
+/**
+ * The filter by customer, which enters every query by itself.
+ *
+ * A project that has to remember a `where` is a project where one query, one day, will not
+ * have it — and that query is found by the customer whose rows it showed. So the filter is
+ * not something a query carries: it is put into the tree of every query by a plugin of
+ * Kysely, before the SQL is written, and a query the plugin cannot read is refused instead
+ * of sent.
+ *
+ * It is one of two locks and not the only one. On Postgres the policies of
+ * `middag-io/middag-js-framework#17` refuse the row underneath, so a query that got past
+ * here still reads nothing; on D1 there is no such thing, and this is the whole barrier.
+ */
+import { AppError } from "@middag-io/framework";
+import type { Context } from "@middag-io/framework";
+import {
+  AliasNode,
+  BinaryOperationNode,
+  ColumnNode,
+  DeleteQueryNode,
+  IdentifierNode,
+  InsertQueryNode,
+  JoinNode,
+  OnConflictNode,
+  OperationNodeTransformer,
+  OperatorNode,
+  PrimitiveValueListNode,
+  QueryNode,
+  ReferenceNode,
+  SelectQueryNode,
+  TableNode,
+  UpdateQueryNode,
+  ValueListNode,
+  ValueNode,
+} from "kysely";
+import type {
+  ColumnUpdateNode,
+  Kysely,
+  WithNode,
+  KyselyPlugin,
+  OperationNode,
+  PluginTransformQueryArgs,
+  PluginTransformResultArgs,
+  QueryResult,
+  RootOperationNode,
+  UnknownRow,
+} from "kysely";
+import { KNOWN, REFUSED } from "./nodes.js";
+import type { Customers, Database } from "./client.js";
+
+/** The column, in every table of the project that belongs to a customer. */
+export const COLUMN = "customer_ref";
+
+/** What the filter needs to know before it can read a query. */
+export interface Filtering {
+  /** The customer every table of the query is bound to. */
+  readonly customerRef: string;
+  /** Tables of the project that belong to no customer, which are left alone. */
+  readonly withoutCustomer: ReadonlySet<string>;
+}
+
+/**
+ * The plugin.
+ *
+ * `transformQuery` runs when the query is compiled, which is before anything is sent, so
+ * every refusal here happens before the database hears of it.
+ */
+export function filterFor(filtering: Filtering): KyselyPlugin {
+  return {
+    transformQuery(args: PluginTransformQueryArgs): RootOperationNode {
+      refuseWhatCannotBeRead(args.node);
+      return new ByCustomer(filtering).transformNode(args.node);
+    },
+    transformResult(args: PluginTransformResultArgs): Promise<QueryResult<UnknownRow>> {
+      // The rows come back as they are: this plugin changes what is asked, never what
+      // the database answered.
+      return Promise.resolve(args.result);
+    },
+  };
+}
+
+/**
+ * Walks the tree as it arrived and stops at the first node the filter cannot read.
+ *
+ * This is apart from the transform on purpose. The transform rebuilds what it knows, and a
+ * node it does not know would travel through it untouched; here nothing is rebuilt and
+ * nothing is skipped, so a kind that is in neither list of `nodes.ts` stops the query.
+ */
+function refuseWhatCannotBeRead(node: unknown): void {
+  const left: unknown[] = [node];
+  while (left.length > 0) {
+    const here = left.pop();
+    if (Array.isArray(here)) {
+      left.push(...here);
+      continue;
+    }
+    if (typeof here !== "object" || here === null) continue;
+
+    const kind: unknown = (here as { kind?: unknown }).kind;
+    if (typeof kind === "string") {
+      const refusal = REFUSED.get(kind);
+      if (refusal !== undefined) {
+        throw new AppError({
+          kind: "invalid",
+          code: refusal.code,
+          message: refusal.message,
+        });
+      }
+      if (!KNOWN.has(kind)) {
+        throw new AppError({
+          kind: "internal",
+          code: "query_node_unknown",
+          // The name of the node is of Kysely and of the query's shape, never of a value
+          // in it, so it may be said: it is the one thing that makes this error actionable.
+          message: `The filter by customer does not know this kind of node: ${kind}.`,
+        });
+      }
+    }
+    left.push(...Object.values(here));
+  }
+}
+
+/** The tree with the filter in it. */
+class ByCustomer extends OperationNodeTransformer {
+  readonly #filtering: Filtering;
+  /**
+   * The names that stand for a query and not for a table of the project, one layer for
+   * each query being walked. A common table expression is a relation made by the query
+   * itself: its own body is filtered where it reads the tables, and the name it is read
+   * by afterwards is **not** filtered again, because what it hands out is whatever it
+   * selected and need not carry the column at all. The layers are what keeps a table
+   * called `note` filtered in a query where some other query has a `note` of its own.
+   */
+  readonly #named: string[][] = [];
+
+  constructor(filtering: Filtering) {
+    super();
+    this.#filtering = filtering;
+  }
+
+  protected override transformSelectQuery(node: SelectQueryNode): SelectQueryNode {
+    return this.#inScope(node.with, () => {
+      const after = super.transformSelectQuery(node);
+      const joined =
+        after.joins === undefined ? after : { ...after, joins: this.#joins(after.joins) };
+      return this.#whereFor(joined, this.#namesOf(after.from?.froms ?? []));
+    });
+  }
+
+  protected override transformUpdateQuery(node: UpdateQueryNode): UpdateQueryNode {
+    return this.#inScope(node.with, () => {
+      const after = super.transformUpdateQuery(node);
+      this.#refuseAChangeOfCustomer(after.updates);
+      const tables = [
+        ...(after.table === undefined ? [] : [after.table]),
+        ...(after.from?.froms ?? []),
+      ];
+      const joined =
+        after.joins === undefined ? after : { ...after, joins: this.#joins(after.joins) };
+      return this.#whereFor(joined, this.#namesOf(tables));
+    });
+  }
+
+  protected override transformDeleteQuery(node: DeleteQueryNode): DeleteQueryNode {
+    return this.#inScope(node.with, () => {
+      const after = super.transformDeleteQuery(node);
+      const tables = [...after.from.froms, ...(after.using?.tables ?? [])];
+      const joined =
+        after.joins === undefined ? after : { ...after, joins: this.#joins(after.joins) };
+      return this.#whereFor(joined, this.#namesOf(tables));
+    });
+  }
+
+  protected override transformInsertQuery(node: InsertQueryNode): InsertQueryNode {
+    return this.#inScope(node.with, () => {
+      const after = super.transformInsertQuery(node);
+      const into = after.into === undefined ? undefined : nameOf(after.into);
+      if (into === undefined || !this.#filters(into)) return after;
+      return this.#insert(after, into);
+    });
+  }
+
+  /** One query's walk, with the names its own `with` makes known while it lasts. */
+  #inScope<T>(With: WithNode | undefined, walk: () => T): T {
+    this.#named.push(namesMadeBy(With));
+    try {
+      return walk();
+    } finally {
+      this.#named.pop();
+    }
+  }
+
+  /** Whether a table of this name carries a customer at all. */
+  #filters(table: string | undefined): boolean {
+    if (table === undefined) return false;
+    if (this.#named.some((layer) => layer.includes(table))) return false;
+    return !this.#filtering.withoutCustomer.has(table);
+  }
+
+  /** `<name>.customer_ref = <the customer>`, for one table or alias of the query. */
+  #condition(name: string): OperationNode {
+    return BinaryOperationNode.create(
+      ReferenceNode.create(ColumnNode.create(COLUMN), TableNode.create(name)),
+      OperatorNode.create("="),
+      ValueNode.create(this.#filtering.customerRef),
+    );
+  }
+
+  /**
+   * The names a condition is written against: the alias where there is one, and the table
+   * where there is not. A `from` that is a subquery is not one of them — the subquery was
+   * filtered by itself, and the rows it hands out may not even carry the column.
+   */
+  #namesOf(froms: readonly OperationNode[]): readonly string[] {
+    const names: string[] = [];
+    for (const from of froms) {
+      const name = nameOf(from);
+      if (this.#filters(name) && name !== undefined) names.push(name);
+    }
+    return names;
+  }
+
+  /** Every join, with the condition in its `on` so that a left join stays a left join. */
+  #joins(joins: readonly JoinNode[]): readonly JoinNode[] {
+    return joins.map((join) => {
+      const name = nameOf(join.table);
+      if (name === undefined || !this.#filters(name)) return join;
+      const condition = this.#condition(name);
+      if (alreadySays(join.on?.on, condition)) return join;
+      return JoinNode.cloneWithOn(join, condition);
+    });
+  }
+
+  /**
+   * The query with one condition for each of its own tables, joined by `and`.
+   *
+   * A condition that is already there is not written twice. A project that builds a
+   * subquery from the same filtered client hands over a tree the plugin has already been
+   * through — `toOperationNode()` of Kysely runs the plugins — and `where c = ? and c = ?`
+   * is the same query said twice.
+   */
+  #whereFor<Q extends SelectQueryNode | UpdateQueryNode | DeleteQueryNode>(
+    node: Q,
+    names: readonly string[],
+  ): Q {
+    let answer = node;
+    for (const name of names) {
+      const condition = this.#condition(name);
+      if (alreadySays(answer.where?.where, condition)) continue;
+      answer = QueryNode.cloneWithWhere(answer, condition) as Q;
+    }
+    return answer;
+  }
+
+  /** A `set customer_ref = ...` is a row of one customer being given to another. */
+  #refuseAChangeOfCustomer(updates: readonly ColumnUpdateNode[] | undefined): void {
+    for (const update of updates ?? []) {
+      if (ColumnNode.is(update.column) && update.column.column.name === COLUMN) {
+        throw new AppError({
+          kind: "invalid",
+          code: "customer_change_refused",
+          message: "A row is not moved from one customer to another by a write.",
+          fields: [COLUMN],
+        });
+      }
+    }
+  }
+
+  /** The insert, with the customer filled in or the row refused. */
+  #insert(node: InsertQueryNode, into: string): InsertQueryNode {
+    // What is written from a query, or in place of whatever is there, is a set of rows
+    // whose customer cannot be read before the database runs it.
+    if (node.values !== undefined && !isValues(node.values)) {
+      throw refusedSource();
+    }
+    if (node.replace === true || node.orAction !== undefined) {
+      throw refusedSource();
+    }
+
+    const conflicted = node.onConflict;
+    if (conflicted !== undefined) {
+      this.#refuseAChangeOfCustomer(conflicted.updates);
+    }
+    const onConflict =
+      conflicted?.updates === undefined
+        ? conflicted
+        : OnConflictNode.cloneWithUpdateWhere(conflicted, this.#condition(into));
+
+    const values = node.values;
+    // `default values` is one row that names no customer and gives nothing to write one
+    // into. Letting it through would be an insert with no customer at all.
+    if (values === undefined) throw refusedSource();
+
+    const columns = node.columns ?? [];
+    const at = columns.findIndex((column) => column.column.name === COLUMN);
+    const rows = values.values.map((row) => this.#row(row, at));
+    const props = {
+      columns: at === -1 ? [...columns, ColumnNode.create(COLUMN)] : columns,
+      values: { ...values, values: rows },
+      ...(onConflict === undefined ? {} : { onConflict }),
+    };
+    return InsertQueryNode.cloneWith(node, props);
+  }
+
+  /** One row, with the customer appended where it was absent and checked where it was not. */
+  #row(row: OperationNode, at: number): OperationNode {
+    const ref = this.#filtering.customerRef;
+    if (PrimitiveValueListNode.is(row)) {
+      if (at === -1) return PrimitiveValueListNode.create([...row.values, ref]);
+      if (row.values[at] !== ref) throw mismatched();
+      return row;
+    }
+    if (ValueListNode.is(row)) {
+      if (at === -1) return ValueListNode.create([...row.values, ValueNode.create(ref)]);
+      const said = row.values[at];
+      // A value the filter cannot read is a value it cannot answer for.
+      if (said === undefined || !ValueNode.is(said) || said.value !== ref) throw mismatched();
+      return row;
+    }
+    // A row that is neither list is `default values` and names no customer of its own.
+    throw mismatched();
+  }
+}
+
+/** The names a `with` makes, which stand for a query and not for a table of the project. */
+function namesMadeBy(With: WithNode | undefined): string[] {
+  const names: string[] = [];
+  for (const expression of With?.expressions ?? []) {
+    const name = expression.name.table.table.identifier.name;
+    names.push(name);
+  }
+  return names;
+}
+
+/** Whether a tree of conditions already holds this very one. */
+function alreadySays(where: OperationNode | undefined, condition: OperationNode): boolean {
+  if (where === undefined) return false;
+  if (sameNode(where, condition)) return true;
+  if (where.kind !== "AndNode") return false;
+  const both = where as unknown as { left: OperationNode; right: OperationNode };
+  return alreadySays(both.left, condition) || alreadySays(both.right, condition);
+}
+
+/**
+ * Two nodes that say the same thing, compared by what they hold and not by identity.
+ *
+ * A field that is absent and a field that is there holding nothing are the same node to a
+ * database, and the transformer of Kysely writes the second where the builder wrote the
+ * first. Comparing the keys as they stand calls those two nodes different, and the
+ * condition is then written a second time — measured, with the keys as they stand, on a
+ * common table expression that joins: three conditions where two say everything.
+ */
+function sameNode(one: unknown, other: unknown): boolean {
+  if (one === other) return true;
+  if (typeof one !== "object" || typeof other !== "object" || one === null || other === null) {
+    return false;
+  }
+  const here = one as Record<string, unknown>;
+  const there = other as Record<string, unknown>;
+  const names = new Set([...saidIn(here), ...saidIn(there)]);
+  return [...names].every((name) => sameNode(here[name], there[name]));
+}
+
+/** The names of one node that hold something. */
+function saidIn(node: Record<string, unknown>): string[] {
+  return Object.keys(node).filter((name) => node[name] !== undefined);
+}
+
+/** The name a condition is written against: the alias, or the table, or neither. */
+function nameOf(node: OperationNode): string | undefined {
+  if (TableNode.is(node)) return node.table.identifier.name;
+  if (AliasNode.is(node) && IdentifierNode.is(node.alias)) {
+    return TableNode.is(node.node) ? node.alias.name : undefined;
+  }
+  return undefined;
+}
+
+function isValues(
+  node: OperationNode,
+): node is { kind: "ValuesNode"; values: readonly OperationNode[] } {
+  return node.kind === "ValuesNode";
+}
+
+function refusedSource(): AppError {
+  return new AppError({
+    kind: "invalid",
+    code: "insert_source_refused",
+    message: "The customer of each row of this insert cannot be read before it runs.",
+  });
+}
+
+function mismatched(): AppError {
+  return new AppError({
+    kind: "invalid",
+    code: "customer_mismatch",
+    message: "A row of this insert belongs to another customer, or to none.",
+    fields: [COLUMN],
+  });
+}
+
+/** The customer of a context, or the refusal that a database of one customer needs one. */
+export function customerOf(context: Context): string {
+  const ref = context.customerRef;
+  if (ref === null) {
+    throw new AppError({
+      kind: "internal",
+      code: "customer_required",
+      message: "This context carries no customer, and a database of one customer needs one.",
+    });
+  }
+  return ref;
+}
+
+/** The reason a query runs across every customer, which is never nothing. */
+export function reasonOf(reason: string): string {
+  if (reason.trim() === "") {
+    throw new AppError({
+      kind: "invalid",
+      code: "across_reason_missing",
+      message: "A query across every customer says why, and the reason goes to the log.",
+      fields: ["reason"],
+    });
+  }
+  return reason;
+}
+
+/**
+ * The two databases of a store, over the client the store makes for a context.
+ *
+ * Neither is a client of its own: both are that client, with the query builder swapped for
+ * one that carries the filter, or left as it was. Everything else — the limit of time, the
+ * transaction, the connection the context is lending — is the same code, because it is the
+ * same object. On Postgres the context decides which connection that is, so the database
+ * is asked for **per context** and never made once and kept.
+ */
+export function customersOf<Tables, Db extends Database<Tables>>(
+  databaseFor: (context: Context) => Db,
+  compiler: Kysely<Tables>,
+  options: {
+    readonly withoutCustomer?: readonly string[] | undefined;
+    /**
+     * How a query that goes over every customer is sent, which is a user of its own on
+     * Postgres. Absent, `across()` is refused rather than quietly served by the user of
+     * the routes: that user is held to a customer by the policies, so it would answer the
+     * rows of one customer to a question asked about all of them — a wrong answer that
+     * reads like a right one.
+     */
+    readonly acrossWith?: ((context: Context) => Db) | undefined;
+    /**
+     * Off, the filter is not put into the query. It is here for the tests that prove each
+     * form of query reads another customer's rows **without** it: a form that still passes
+     * with the filter gone was never testing the filter. It is not an option of `openD1`
+     * or of `openPostgres`, and nothing outside this package can reach it.
+     */
+    readonly filtering?: boolean;
+  },
+): Customers<Tables, Db> {
+  const withoutCustomer = new Set(options.withoutCustomer ?? []);
+  const filtering = options.filtering ?? true;
+
+  return {
+    for(context: Context): Db {
+      const customerRef = customerOf(context);
+      const database = databaseFor(context);
+      if (!filtering) return database;
+      return boundTo(database, compiler.withPlugin(filterFor({ customerRef, withoutCustomer })));
+    },
+    across(context: Context, reason: string): Db {
+      const said = reasonOf(reason);
+      const sending = options.acrossWith;
+      if (sending === undefined) {
+        throw new AppError({
+          kind: "not_configured",
+          code: "across_not_available",
+          message: "This store has no credential for queries across every customer.",
+        });
+      }
+      context.log.log("info", "database_across", {
+        reason: said,
+        actor: context.actor === null ? null : `${context.actor.type}:${context.actor.id}`,
+      });
+      return sending(context);
+    },
+  };
+}
+
+/**
+ * The same client, building its queries with another Kysely.
+ *
+ * The `transaction()` of Postgres is the one place where this is not a copy of one field:
+ * the client inside a transaction has a query builder of its own, and left alone it would
+ * be the one with no filter in it. A query built in there would go to the database with
+ * every customer's rows in reach, inside a transaction the project believed was bound to
+ * one. So the builder is swapped there too, on the way in.
+ */
+function boundTo<Tables, Db extends Database<Tables>>(database: Db, query: Kysely<Tables>): Db {
+  const bound: Db = { ...database, query };
+  const transaction = (database as { transaction?: Transacts<Tables> }).transaction;
+  if (transaction === undefined) return bound;
+  const inside = <T>(work: (tx: Database<Tables>) => Promise<T>): Promise<T> =>
+    transaction((tx: Database<Tables>) => work({ ...tx, query }));
+  return { ...bound, transaction: inside };
+}
+
+/** What `PostgresDatabase` adds, named here without this file knowing which client it is. */
+type Transacts<Tables> = <T>(work: (tx: Database<Tables>) => Promise<T>) => Promise<T>;

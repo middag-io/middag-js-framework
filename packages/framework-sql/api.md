@@ -6,15 +6,55 @@
 
 import { ColumnType } from 'kysely';
 import type { Compilable } from 'kysely';
+import type { Context } from '@middag-io/framework';
 import { Generated } from 'kysely';
+import type { HealthCheck } from '@middag-io/framework';
 import type { InferResult } from 'kysely';
 import { Insertable } from 'kysely';
 import type { Kysely } from 'kysely';
+import type { Secret } from '@middag-io/framework';
 import { Selectable } from 'kysely';
 import { sql } from 'kysely';
 import { Updateable } from 'kysely';
 
+// @public
+export type Barrier = "users_apart" | "same_user" | "filter_only";
+
 export { ColumnType }
+
+// @public
+export interface Customers<Tables, Db extends Database<Tables> = Database<Tables>> {
+    across(context: Context, reason: string): Db;
+    for(context: Context): Db;
+}
+
+// @public
+export interface D1Answer {
+    // (undocumented)
+    readonly results: readonly unknown[];
+}
+
+// @public
+export interface D1Binding {
+    // (undocumented)
+    batch(statements: D1Prepared[]): Promise<D1Answer[]>;
+    // (undocumented)
+    prepare(query: string): D1Prepared;
+}
+
+// @public
+export interface D1Options extends StoreOptions {
+    // (undocumented)
+    database: D1Binding;
+}
+
+// @public
+export interface D1Prepared {
+    // (undocumented)
+    all(): Promise<D1Answer>;
+    // (undocumented)
+    bind(...values: unknown[]): D1Prepared;
+}
 
 // @public
 export interface Database<Tables> {
@@ -31,9 +71,23 @@ export { Generated }
 export { Insertable }
 
 // @public
+export function openD1<Tables>(options: D1Options): Store<Tables>;
+
+// @public
+export function openPostgres<Tables>(options: PostgresOptions): Promise<PostgresStore<Tables>>;
+
+// @public
 export interface PostgresDatabase<Tables> extends Database<Tables> {
     // (undocumented)
     transaction<T>(work: (tx: Database<Tables>) => Promise<T>): Promise<T>;
+}
+
+// @public
+export interface PostgresOptions extends StoreOptions {
+    across?: Secret;
+    app: Secret;
+    framework: Secret | "same_user";
+    runtime?: "worker" | "node";
 }
 
 export { Selectable }
@@ -44,6 +98,16 @@ export { sql }
 export interface Statement {
     // (undocumented)
     readonly [statement]: true;
+}
+
+// @public
+export interface Store<Tables, Db extends Database<Tables> = Database<Tables>> {
+    // (undocumented)
+    readonly barrier: Barrier;
+    // (undocumented)
+    readonly customers: Customers<Tables, Db>;
+    // (undocumented)
+    readonly health: readonly HealthCheck[];
 }
 
 // @public

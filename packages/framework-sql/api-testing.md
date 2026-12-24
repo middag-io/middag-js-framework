@@ -4,6 +4,13 @@
 
 ```ts
 
+import type { ColumnType } from 'kysely';
+import type { Compilable } from 'kysely';
+import type { Context } from '@middag-io/framework';
+import type { HealthCheck } from '@middag-io/framework';
+import type { InferResult } from 'kysely';
+import type { Kysely } from 'kysely';
+
 // @public
 export function allHeld(seen: Seen): boolean;
 
@@ -19,7 +26,52 @@ export interface Checked {
 export function checked(name: string, held: boolean, says: string): Checked;
 
 // @public
+export type CustomerRef = ColumnType<string, string | undefined, never>;
+
+// @public
+export interface FilterNeeds {
+    context(customerRef: string | null): Context;
+    lastLine(context: Context): Record<string, unknown> | undefined;
+    memos(): Promise<readonly MemoRow[]>;
+    readonly named: string;
+    reset(): Promise<void>;
+    store(): Promise<Store<FilterTables, Database<FilterTables>>>;
+    readonly transactions: boolean;
+}
+
+// @public
+export interface FilterTables {
+    // (undocumented)
+    catalogue: {
+        id: string;
+        name: string;
+    };
+    // (undocumented)
+    memo: {
+        id: string;
+        customer_ref: CustomerRef;
+        text: string;
+    };
+    // (undocumented)
+    memo_tag: {
+        id: string;
+        customer_ref: CustomerRef;
+        memo_id: string;
+    };
+}
+
+// @public
 export function looking(name: string, at: () => Promise<string>): Promise<Checked>;
+
+// @public
+export interface MemoRow {
+    // (undocumented)
+    readonly customer_ref: string;
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly text: string;
+}
 
 // @public
 export function notHere(name: string, why: string): Checked;
@@ -31,7 +83,25 @@ export type Seen = readonly Checked[];
 export type Suite<Needs> = (needs: Needs) => Promise<Seen>;
 
 // @public
+export interface TheBarrierNeeds {
+    readonly accepted: Accepted;
+    readonly ask: <Row>(sql: string) => Promise<readonly Row[]>;
+}
+
+// @public
+export const theFilterByCustomer: Suite<FilterNeeds>;
+
+// @public
+export const theSecondBarrier: Suite<TheBarrierNeeds>;
+
+// @public
 export function whatFailed(seen: Seen): readonly Checked[];
+
+// @public
+export const WITHOUT_CUSTOMER: readonly string[];
+
+// @public
+export function withoutTheFilter<Tables>(store: Store<Tables, Database<Tables>>, context: Context, withoutCustomer?: readonly string[]): Customers<Tables, Database<Tables>>;
 
 // (No @packageDocumentation comment for this package)
 
