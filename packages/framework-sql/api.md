@@ -112,6 +112,7 @@ export interface Store<Tables, Db extends Database<Tables> = Database<Tables>> {
 
 // @public
 export interface StoreOptions {
+    definerFunctions?: readonly string[];
     // (undocumented)
     timeoutMs: number;
     withoutCustomer?: readonly string[];
