@@ -70,7 +70,7 @@ jobs:
       app-private-key: ${{ secrets.GH_APPS_MIDDAG_CI_RELEASE_PRIVATE_KEY }}
 
   publish:
-    name: Publish both packages
+    name: Publish every package
     needs: release
     outputs:
       version: ${{ steps.tag.outputs.version }}
@@ -163,7 +163,7 @@ jobs:
 
       # The files that are published are written here, once, and both registries get
       # these same ones. Nothing is packed from the working tree.
-      - name: Pack both packages at the version of the release
+      - name: Pack every package at the version of the release
         env:
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
@@ -175,14 +175,15 @@ jobs:
       - name: Refuse what may not be published
         run: node scripts/check-pack.mjs "$PACKED"
 
-      # `framework` first: `framework-hono` names it as a peer at the exact version.
+      # `framework` first: `framework-hono` and `framework-sql` name it as a peer at the
+      # exact version.
       - name: Publish to GitHub Packages
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
           set -euo pipefail
-          for NAME in framework framework-hono; do
+          for NAME in framework framework-hono framework-sql; do
             if npm view "@middag-io/$NAME@$VERSION" version >/dev/null 2>&1; then
               echo "@middag-io/$NAME@$VERSION is already on GitHub Packages, skipping."
               continue
@@ -198,7 +199,7 @@ jobs:
           # No token anywhere: the identity comes from OIDC. An `_authToken` for
           # registry.npmjs.org, even an empty one, turns trusted publishing off.
           echo "@middag-io:registry=https://registry.npmjs.org" > "$PACKED/.npmrc"
-          for NAME in framework framework-hono; do
+          for NAME in framework framework-hono framework-sql; do
             if curl -sf "https://registry.npmjs.org/@middag-io%2f$NAME/$VERSION" >/dev/null; then
               echo "@middag-io/$NAME@$VERSION is already on npm, skipping."
               continue
@@ -206,8 +207,9 @@ jobs:
             (cd "$PACKED" && npm publish "middag-io-$NAME-$VERSION.tgz" --provenance --access public --tag latest)
           done
 
-  # What a person who never saw this repository gets: both packages from npm, in an
-  # empty folder, with no token, and the example of the README answering.
+  # What a person who never saw this repository gets: every package from npm, in an
+  # empty folder, with no token, the example of the README answering, and the program of
+  # `framework-sql` running from the tarball with the migrations it publishes.
   installs:
     name: Install from npm in an empty folder
     needs: publish
@@ -224,7 +226,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      - name: Install both packages and answer /health
+      - name: Install every package and answer /health
         env:
           VERSION: ${{ needs.publish.outputs.version }}
         run: |
@@ -237,7 +239,8 @@ jobs:
           # The registry takes its time to serve a version that was just published.
           for ATTEMPT in $(seq 1 30); do
             if npm install --no-audit --no-fund \
-              "@middag-io/framework@$VERSION" "@middag-io/framework-hono@$VERSION" hono zod; then
+              "@middag-io/framework@$VERSION" "@middag-io/framework-hono@$VERSION" \
+              "@middag-io/framework-sql@$VERSION" hono zod; then
               break
             fi
             if [ "$ATTEMPT" -eq 30 ]; then

@@ -14,8 +14,17 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** What a published package may carry, and nothing else. */
-export const PACKED = ["dist", "src", "README.md", "LICENSE", "package.json"];
+/**
+ * What a published package may carry, and nothing else.
+ *
+ * `migrations` is here because `framework-sql` ships the migrations of the framework and
+ * its own program reads them from `<package>/migrations/<dialect>` at run time. A folder
+ * that a manifest names in `files` and this list does not copy is declared and absent:
+ * `npm pack` writes the tarball from this staged folder, so what was never copied here
+ * never leaves, and nothing says so. `test/pack.node.test.ts` holds the two lists
+ * together.
+ */
+export const PACKED = ["dist", "migrations", "src", "README.md", "LICENSE", "package.json"];
 
 /** The public packages, in the order they are published: what is needed comes first. */
 export function packagesOf(root) {
