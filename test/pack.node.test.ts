@@ -3,7 +3,7 @@
  * runs `tar`.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vitest";
@@ -222,3 +222,38 @@ test(
     expect(files).toContain("migrations/d1/0001_framework_environment.sql");
   },
 );
+
+test("what the README of a package tells people to run is in the package", () => {
+  // `framework-sql` was about to be published with its own README saying
+  // `psql … -f node_modules/@middag-io/framework-sql/users.sql`, and no `users.sql` in
+  // the tarball. The migrations were the same defect and were found by packing the thing
+  // and looking inside; this is the rule underneath both, written so that it holds for
+  // whatever the next README sends somebody to run.
+  const out = mkdtempSync(join(tmpdir(), "readme-"));
+  pack(resolve(import.meta.dirname, ".."), "0.0.0-packed", out);
+
+  const packages = packagesOf(resolve(import.meta.dirname, "..")) as {
+    folder: string;
+    manifest: { name: string };
+  }[];
+  let named = 0;
+
+  for (const { folder, manifest } of packages) {
+    const readme = readFileSync(join(folder, "README.md"), "utf8");
+    const short = manifest.name.replace("@middag-io/", "");
+    const tarball = join(out, `middag-io-${short}-0.0.0-packed.tgz`);
+    const inside = spawnSync("tar", ["-tzf", tarball], { encoding: "utf8" });
+    expect(inside.status, inside.stderr).toBe(0);
+    const files = inside.stdout.split("\n").map((line) => line.replace(/^package\//, "").trim());
+
+    for (const [, path] of readme.matchAll(
+      new RegExp(`node_modules/${manifest.name}/([\\w./-]+)`, "g"),
+    )) {
+      named += 1;
+      expect(files, `${manifest.name} says to use ${path}`).toContain(path);
+    }
+  }
+
+  // A regular expression that matched nothing would pass every package in silence.
+  expect(named).toBeGreaterThan(0);
+});

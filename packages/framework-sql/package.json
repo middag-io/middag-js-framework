@@ -17,6 +17,7 @@
     "dist",
     "migrations",
     "src",
+    "users.sql",
     "README.md",
     "LICENSE"
   ],

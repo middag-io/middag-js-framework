@@ -95,5 +95,12 @@ export interface StoreOptions {
    * `middag-io/middag-js-framework#17`.
    */
   withoutCustomer?: readonly string[];
+  /**
+   * Functions `security definer` the project has read and accepts, with their schema. One
+   * of them runs as its owner and reads past every policy, so the start refuses any it was
+   * not told about. Named here rather than allowed by a rule, because reading one is the
+   * whole of the decision.
+   */
+  definerFunctions?: readonly string[];
   timeoutMs: number;
 }

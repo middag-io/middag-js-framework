@@ -17,6 +17,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /**
  * What a published package may carry, and nothing else.
  *
+ * `users.sql` is here for the same reason as `migrations`: the README of `framework-sql`
+ * tells whoever owns the database to run `node_modules/@middag-io/framework-sql/users.sql`
+ * once, before the first migration, and a package that does not carry it sends them to a
+ * file that is not there.
+ *
  * `migrations` is here because `framework-sql` ships the migrations of the framework and
  * its own program reads them from `<package>/migrations/<dialect>` at run time. A folder
  * that a manifest names in `files` and this list does not copy is declared and absent:
@@ -24,7 +29,15 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  * never leaves, and nothing says so. `test/pack.node.test.ts` holds the two lists
  * together.
  */
-export const PACKED = ["dist", "migrations", "src", "README.md", "LICENSE", "package.json"];
+export const PACKED = [
+  "dist",
+  "migrations",
+  "src",
+  "users.sql",
+  "README.md",
+  "LICENSE",
+  "package.json",
+];
 
 /** The public packages, in the order they are published: what is needed comes first. */
 export function packagesOf(root) {
