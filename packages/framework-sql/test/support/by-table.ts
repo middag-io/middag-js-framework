@@ -48,6 +48,11 @@ function texts(rows: readonly MemoRow[]): string[] {
   return rows.map((row) => `${row.id}:${row.text}`);
 }
 
+/** The two sides of each row of a join, in an order of their own: the databases differ. */
+function pairs(rows: readonly { left: string | null; right: string | null }[]): string[] {
+  return rows.map((row) => `${row.left ?? "-"}/${row.right ?? "-"}`).sort();
+}
+
 /** The code of the refusal, or that there was none. */
 async function codeOf(work: Promise<unknown>): Promise<unknown> {
   try {
@@ -373,5 +378,132 @@ export const BY_TABLE: readonly ByTableCase[] = [
         ),
       ),
     wanted: ["n1"],
+  },
+  {
+    name: "a right join answers no row of another customer",
+    run: async ({ database: { query, run } }) =>
+      ids(
+        await run(
+          query
+            .selectFrom("catalogue as c")
+            .rightJoin("memo as m", "m.id", "c.id")
+            .select("m.id as id")
+            .orderBy("m.id"),
+        ),
+      ),
+    wanted: ["n1"],
+  },
+  {
+    name: "a full join answers no row of another customer, and keeps both sides",
+    run: async ({ database: { query, run } }) =>
+      pairs(
+        await run(
+          query
+            .selectFrom("catalogue as c")
+            .fullJoin("memo as m", "m.id", "c.id")
+            .select(["c.id as left", "m.id as right"]),
+        ),
+      ),
+    wanted: ["-/n1", "p1/-"],
+  },
+  {
+    name: "a table on the left of a right or of a full join is filtered, and the right side stays",
+    run: async ({ database: { query, run } }) => [
+      pairs(
+        await run(
+          query
+            .selectFrom("memo as m")
+            .rightJoin("catalogue as c", "c.id", "m.id")
+            .select(["m.id as left", "c.id as right"]),
+        ),
+      ),
+      pairs(
+        await run(
+          query
+            .selectFrom("memo as m")
+            .fullJoin("catalogue as c", "c.id", "m.id")
+            .select(["m.id as left", "c.id as right"]),
+        ),
+      ),
+    ],
+    wanted: [["-/p1"], ["-/p1", "n1/-"]],
+  },
+  {
+    name: "one join after another is filtered at each of them",
+    run: async ({ database: { query, run } }) => [
+      pairs(
+        await run(
+          query
+            .selectFrom("catalogue as c")
+            .leftJoin("memo_tag as t", (on) => on.on("t.id", "in", ["t1", "t2"]))
+            .rightJoin("memo as m", "m.id", "t.memo_id")
+            .select(["t.id as left", "m.id as right"]),
+        ),
+      ),
+      pairs(
+        await run(
+          query
+            .selectFrom("catalogue as c")
+            .rightJoin("memo as m", "m.id", "c.id")
+            .rightJoin("memo_tag as t", (on) => on.onRef("t.id", "=", "m.id"))
+            .select(["m.id as left", "t.id as right"]),
+        ),
+      ),
+      pairs(
+        await run(
+          query
+            .selectFrom("memo as m")
+            .innerJoin("memo_tag as t", "t.memo_id", "m.id")
+            .fullJoin("catalogue as c", "c.id", "t.id")
+            .select(["t.id as left", "c.id as right"]),
+        ),
+      ),
+    ],
+    wanted: [["t1/n1"], ["-/t1"], ["-/p1", "t1/-"]],
+  },
+  {
+    name: "a cross join answers no row of another customer",
+    run: async ({ database: { query, run } }) =>
+      pairs(
+        await run(
+          query
+            .selectFrom("catalogue as c")
+            .crossJoin("memo as m")
+            .select(["c.id as left", "m.id as right"]),
+        ),
+      ),
+    wanted: ["p1/n1"],
+  },
+  {
+    name: "a right join beside an update reaches no row through another customer",
+    run: async ({ database: { query, run }, memos }) => {
+      await run(
+        query
+          .updateTable("memo")
+          .from("catalogue as c")
+          .rightJoin("memo_tag as t", "t.id", "c.id")
+          .set({ text: "x" })
+          .whereRef("t.memo_id", "=", "memo.id")
+          .where("t.id", "=", "t2"),
+      );
+      return texts(await memos());
+    },
+    wanted: ["n1:one", "n2:two"],
+  },
+  {
+    name: "a right join beside a removal reaches no row through another customer",
+    only: "Postgres",
+    run: async ({ database: { query, run }, memos }) => {
+      await run(
+        query
+          .deleteFrom("memo")
+          .using("catalogue as c")
+          .rightJoin("memo_tag as t", "t.id", "c.id")
+          .whereRef("t.memo_id", "=", "memo.id")
+          .where("t.id", "=", "t2"),
+      );
+      return texts(await memos());
+    },
+    wanted: ["n1:one", "n2:two"],
   },
 ];

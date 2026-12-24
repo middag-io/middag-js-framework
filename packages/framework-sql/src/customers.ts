@@ -29,6 +29,7 @@ import {
   QueryNode,
   ReferenceNode,
   SelectQueryNode,
+  SelectionNode,
   TableNode,
   UpdateQueryNode,
   ValueListNode,
@@ -129,6 +130,12 @@ function refuseWhatCannotBeRead(node: unknown): void {
   }
 }
 
+/** The joins where a row of the joined table comes back only when the `on` holds. */
+const HELD_BY_THE_ON: ReadonlySet<string> = new Set(["InnerJoin", "LeftJoin"]);
+
+/** The joins that answer rows with nothing on the left. */
+const LEAVES_THE_LEFT_EMPTY: ReadonlySet<string> = new Set(["RightJoin", "FullJoin"]);
+
 /** The tree with the filter in it. */
 class ByCustomer extends OperationNodeTransformer {
   readonly #filtering: Filtering;
@@ -154,9 +161,10 @@ class ByCustomer extends OperationNodeTransformer {
   protected override transformSelectQuery(node: SelectQueryNode): SelectQueryNode {
     return this.#inScope(node, (rest) => {
       const after = super.transformSelectQuery(rest);
-      const joined =
-        after.joins === undefined ? after : { ...after, joins: this.#joins(after.joins) };
-      return this.#whereFor(joined, this.#namesRead(after.from?.froms ?? []));
+      if (after.from === undefined) return after;
+      const { froms, names } = this.#read(after.from.froms, after.joins);
+      const read = { ...after, from: { ...after.from, froms } };
+      return this.#whereFor(this.#joined(read), names);
     });
   }
 
@@ -164,26 +172,22 @@ class ByCustomer extends OperationNodeTransformer {
     return this.#inScope(node, (rest) => {
       const after = super.transformUpdateQuery(rest);
       this.#refuseAChangeOfCustomer(after.updates);
-      const names = [
-        ...this.#namesWritten(after.table === undefined ? [] : [after.table]),
-        ...this.#namesRead(after.from?.froms ?? []),
-      ];
-      const joined =
-        after.joins === undefined ? after : { ...after, joins: this.#joins(after.joins) };
-      return this.#whereFor(joined, names);
+      const written = this.#namesWritten(after.table === undefined ? [] : [after.table]);
+      if (after.from === undefined) return this.#whereFor(this.#joined(after), written);
+      const { froms, names } = this.#read(after.from.froms, after.joins);
+      const read = { ...after, from: { ...after.from, froms } };
+      return this.#whereFor(this.#joined(read), [...written, ...names]);
     });
   }
 
   protected override transformDeleteQuery(node: DeleteQueryNode): DeleteQueryNode {
     return this.#inScope(node, (rest) => {
       const after = super.transformDeleteQuery(rest);
-      const names = [
-        ...this.#namesWritten(after.from.froms),
-        ...this.#namesRead(after.using?.tables ?? []),
-      ];
-      const joined =
-        after.joins === undefined ? after : { ...after, joins: this.#joins(after.joins) };
-      return this.#whereFor(joined, names);
+      const written = this.#namesWritten(after.from.froms);
+      if (after.using === undefined) return this.#whereFor(this.#joined(after), written);
+      const { froms, names } = this.#read(after.using.tables, after.joins);
+      const read = { ...after, using: { ...after.using, tables: froms } };
+      return this.#whereFor(this.#joined(read), [...written, ...names]);
     });
   }
 
@@ -255,30 +259,68 @@ class ByCustomer extends OperationNodeTransformer {
   }
 
   /**
-   * The names a condition is written against, for what a query **reads**: the alias where
-   * there is one, and the table where there is not. Which of them need one is decided by
-   * the table and never by that name, which is whatever the query chose to call it.
+   * The table a query **reads** here, where it is one that has to be filtered. That is
+   * decided by the table and never by the name, which is whatever the query chose to
+   * call it.
    *
    * A `from` that is a subquery is not one of them — the subquery was filtered by itself,
    * and the rows it hands out may not even carry the column. Neither is a common table
    * expression, for the same reason.
    */
-  #namesRead(froms: readonly OperationNode[]): readonly string[] {
-    const names: string[] = [];
-    for (const from of froms) {
-      const named = tableOf(from);
-      if (named === undefined) {
-        refuseWhatMayBeATable(from);
-        continue;
-      }
-      if (this.#isAQuery(named.table) || this.#isOfNoCustomer(named.table)) continue;
-      names.push(named.name);
+  #toFilter(from: OperationNode): Named | undefined {
+    const named = tableOf(from);
+    if (named === undefined) {
+      refuseWhatMayBeATable(from);
+      return undefined;
     }
-    return names;
+    if (this.#isAQuery(named.table) || this.#isOfNoCustomer(named.table)) return undefined;
+    return named;
   }
 
   /**
-   * The same for what a query **writes**. The target of a write is a table, whatever the
+   * What a query reads from, and the names its `where` has to hold to the customer.
+   *
+   * A `where` runs after the joins. A right or a full join answers rows that have nothing
+   * on the left, and a condition on the left there would take those rows away too. So
+   * beside one of those joins a table is read through a query of its own, which hands
+   * out only the rows of the customer, and the `where` has nothing left to say.
+   */
+  #read(
+    froms: readonly OperationNode[],
+    joins: readonly JoinNode[] | undefined,
+  ): { readonly froms: readonly OperationNode[]; readonly names: readonly string[] } {
+    if (joins?.some((join) => LEAVES_THE_LEFT_EMPTY.has(join.joinType)) === true) {
+      return { froms: froms.map((from) => this.#ownRowsOf(from)), names: [] };
+    }
+    const names = froms.map((from) => this.#toFilter(from)?.name);
+    return { froms, names: names.filter((name) => name !== undefined) };
+  }
+
+  /** `(select * from <table> where <the condition>) as <name>`, or what was there. */
+  #ownRowsOf(from: OperationNode): OperationNode {
+    const named = this.#toFilter(from);
+    if (named === undefined) return from;
+    const { table, name } = named;
+    if (table.schema !== undefined && TableNode.is(from)) {
+      throw new AppError({
+        kind: "internal",
+        code: "query_node_unknown",
+        message:
+          "A table named with its schema needs another name, given with `as`, in this kind of join.",
+      });
+    }
+    const rows = QueryNode.cloneWithWhere(
+      SelectQueryNode.cloneWithSelections(
+        SelectQueryNode.createFrom([{ kind: "TableNode", table } as TableNode]),
+        [SelectionNode.createSelectAll()],
+      ),
+      this.#condition(table.identifier.name),
+    );
+    return AliasNode.create(rows, IdentifierNode.create(name));
+  }
+
+  /**
+   * The names a condition is written against, for what a query **writes**. The target of a write is a table, whatever the
    * `with` beside it calls its own expressions, so those names are not asked about here.
    */
   #namesWritten(targets: readonly OperationNode[]): readonly string[] {
@@ -291,15 +333,27 @@ class ByCustomer extends OperationNodeTransformer {
     return names;
   }
 
-  /** Every join, with the condition in its `on` so that a left join stays a left join. */
-  #joins(joins: readonly JoinNode[]): readonly JoinNode[] {
-    return joins.map((join) => {
-      const [name] = this.#namesRead([join.table]);
+  /**
+   * The query with each of its joins filtered.
+   *
+   * In an inner and in a left join the condition goes in the `on`, so that a left join
+   * stays a left join. In every other kind the `on` does not decide which rows of the
+   * joined table come back, or there is none, and the table is read through a query of
+   * its own.
+   */
+  #joined<Q extends { readonly joins?: readonly JoinNode[] }>(node: Q): Q {
+    if (node.joins === undefined) return node;
+    const joins = node.joins.map((join) => {
+      if (!HELD_BY_THE_ON.has(join.joinType)) {
+        return { ...join, table: this.#ownRowsOf(join.table) };
+      }
+      const name = this.#toFilter(join.table)?.name;
       if (name === undefined) return join;
       const condition = this.#condition(name);
       if (alreadySays(join.on?.on, condition)) return join;
       return JoinNode.cloneWithOn(join, condition);
     });
+    return { ...node, joins };
   }
 
   /**

@@ -113,6 +113,31 @@ test("a recursive `with` knows every name of it from the start", () => {
   expect(filtered(built)).toEqual(["memo"]);
 });
 
+test("a table with its schema is asked for a name of its own in a right join", () => {
+  const bare = query
+    .selectFrom("catalogue")
+    .rightJoin("public.memo", "public.memo.id", "catalogue.id");
+  expect(() => bare.select("catalogue.id").compile()).toThrow(/needs another name/);
+
+  const named = query.selectFrom("catalogue").rightJoin("public.memo as m", "m.id", "catalogue.id");
+  expect(filtered(named.select("m.id"))).toEqual(["memo"]);
+});
+
+test("a query filtered twice says the same thing once, in every kind of join", () => {
+  const left = query.selectFrom("memo as m");
+  const every = {
+    inner: left.innerJoin("memo_tag as t", "t.id", "m.id").select("m.id"),
+    left: left.leftJoin("memo_tag as t", "t.id", "m.id").select("m.id"),
+    right: left.rightJoin("memo_tag as t", "t.id", "m.id").select("m.id"),
+    full: left.fullJoin("memo_tag as t", "t.id", "m.id").select("m.id"),
+  };
+  for (const [kind, built] of Object.entries(every)) {
+    const once = built.toOperationNode();
+    const twice = filter.transformQuery({ node: once, queryId: { queryId: "one" } });
+    expect(JSON.stringify(twice).match(/customer_ref/g)?.length, kind).toBe(2);
+  }
+});
+
 /** A tree no builder writes, or one a project makes by hand with a node of its own. */
 function refusalOf(node: unknown): unknown {
   try {
