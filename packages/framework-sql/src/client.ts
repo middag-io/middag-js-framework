@@ -53,7 +53,7 @@ export interface PostgresDatabase<Tables> extends Database<Tables> {
  * to the log, that this piece of work is of every customer at once.
  */
 export interface Customers<Tables, Db extends Database<Tables> = Database<Tables>> {
-  /** The database of the customer of this context. `customer_required` when it has none. */
+  /** The database of the customer of this context. `customer_required` when it has none, or a blank one. */
   for(context: Context): Db;
   /**
    * Every customer, for a job or a list of the operator. The reason is written in the log

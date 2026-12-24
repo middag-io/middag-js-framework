@@ -57,12 +57,14 @@ export function heldStep(client: object, step: Step): Statement {
 export function stepOf(client: object, value: unknown): Step {
   // A value that is no object is in no `WeakMap`, so asking is already the whole check.
   const found = held.get(value as object);
-  if (found === undefined || found.client !== client) {
-    throw new AppError({
-      kind: "internal",
-      code: "statement_unknown",
-      message: "A step of atomic() is only the one this client made with expectRows().",
-    });
-  }
+  if (found === undefined || found.client !== client) throw statementUnknown();
   return found.step;
+}
+
+export function statementUnknown(): AppError {
+  return new AppError({
+    kind: "internal",
+    code: "statement_unknown",
+    message: "A step of atomic() is only the one this client made with expectRows().",
+  });
 }

@@ -37,6 +37,7 @@ import {
 } from "kysely";
 import type {
   ColumnUpdateNode,
+  Compilable,
   CommonTableExpressionNode,
   Kysely,
   WithNode,
@@ -50,7 +51,8 @@ import type {
   UnknownRow,
 } from "kysely";
 import { KNOWN, REFUSED } from "./nodes.js";
-import type { Customers, Database } from "./client.js";
+import type { Customers, Database, Statement } from "./client.js";
+import { statementUnknown } from "./statements.js";
 
 /** The column, in every table of the project that belongs to a customer. */
 export const COLUMN = "customer_ref";
@@ -553,7 +555,9 @@ function mismatched(): AppError {
 /** The customer of a context, or the refusal that a database of one customer needs one. */
 export function customerOf(context: Context): string {
   const ref = context.customerRef;
-  if (ref === null) {
+  // Nothing but spaces is no customer either: every context that arrived blank would share
+  // the same rows.
+  if (ref === null || ref.trim() === "") {
     throw new AppError({
       kind: "internal",
       code: "customer_required",
@@ -612,16 +616,23 @@ export function customersOf<Tables, Db extends Database<Tables>>(
   const withoutCustomer = new Set(options.withoutCustomer ?? []);
   const filtering = options.filtering ?? true;
   const everyNameKnown = options.everyNameKnown ?? false;
+  const built: BuiltFor = { queries: new WeakMap(), steps: new WeakMap() };
 
   return {
     for(context: Context): Db {
       const customerRef = customerOf(context);
       const database = databaseFor(context);
       if (!filtering) return database;
-      return boundTo(
-        database,
-        compiler.withPlugin(filterFor({ customerRef, withoutCustomer, everyNameKnown })),
-      );
+      const filter = filterFor({ customerRef, withoutCustomer, everyNameKnown });
+      const query = compiler.withPlugin({
+        ...filter,
+        transformQuery(args: PluginTransformQueryArgs): RootOperationNode {
+          const node = filter.transformQuery(args);
+          built.queries.set(node, customerRef);
+          return node;
+        },
+      });
+      return boundTo(database, query, built, customerRef);
     },
     across(context: Context, reason: string): Db {
       const said = reasonOf(reason);
@@ -642,8 +653,19 @@ export function customersOf<Tables, Db extends Database<Tables>>(
   };
 }
 
+/** What the databases of one store built, each with the customer it was built for. */
+interface BuiltFor {
+  readonly queries: WeakMap<object, string>;
+  readonly steps: WeakMap<object, string>;
+}
+
 /**
- * The same client, building its queries with another Kysely.
+ * The same client, building its queries with another Kysely, and running only those.
+ *
+ * What runs is what this database built. A query built by `across()`, or by the database of
+ * another customer, says nothing of the customer in hand, and it is refused instead of
+ * sent. It is asked of the tree that was compiled, which the filter wrote down when it
+ * made it. This stops a mistake, and not somebody who builds a query by hand to pass.
  *
  * The `transaction()` of Postgres is the one place where this is not a copy of one field:
  * the client inside a transaction has a query builder of its own, and left alone it would
@@ -651,13 +673,61 @@ export function customersOf<Tables, Db extends Database<Tables>>(
  * every customer's rows in reach, inside a transaction the project believed was bound to
  * one. So the builder is swapped there too, on the way in.
  */
-function boundTo<Tables, Db extends Database<Tables>>(database: Db, query: Kysely<Tables>): Db {
-  const bound: Db = { ...database, query };
+function boundTo<Tables, Db extends Database<Tables>>(
+  database: Db,
+  query: Kysely<Tables>,
+  built: BuiltFor,
+  customerRef: string,
+): Db {
+  const only = <Q extends Compilable<unknown>>(asked: Q): Q =>
+    // Compiled where the client asks for it, and once, so that what was looked at is what
+    // is sent.
+    ({
+      compile() {
+        const compiled = asked.compile();
+        if (built.queries.get(compiled.query) !== customerRef) throw ofAnother();
+        return compiled;
+      },
+    }) as unknown as Q;
+
+  const bound = (inner: Database<Tables>): Database<Tables> => ({
+    ...inner,
+    query,
+    run: (asked) => inner.run(only(asked)),
+    async atomic(steps) {
+      await inner.atomic(
+        steps.map((step) => {
+          if (isCompilable(step)) return only(step);
+          if (built.steps.get(step) !== customerRef) throw statementUnknown();
+          return step;
+        }),
+      );
+    },
+    expectRows(asked, rows, code): Statement {
+      const step = inner.expectRows(only(asked), rows, code);
+      built.steps.set(step, customerRef);
+      return step;
+    },
+  });
+
   const transaction = (database as { transaction?: Transacts<Tables> }).transaction;
-  if (transaction === undefined) return bound;
+  if (transaction === undefined) return bound(database) as Db;
   const inside = <T>(work: (tx: Database<Tables>) => Promise<T>): Promise<T> =>
-    transaction((tx: Database<Tables>) => work({ ...tx, query }));
-  return { ...bound, transaction: inside };
+    transaction((tx: Database<Tables>) => work(bound(tx)));
+  return { ...bound(database), transaction: inside } as unknown as Db;
+}
+
+/** A query, told from a step of `atomic()` by what it can do. */
+function isCompilable(step: Compilable<unknown> | Statement): step is Compilable<unknown> {
+  return typeof (step as { compile?: unknown }).compile === "function";
+}
+
+function ofAnother(): AppError {
+  return new AppError({
+    kind: "invalid",
+    code: "customer_mismatch",
+    message: "This query was not built by the database of this customer.",
+  });
 }
 
 /** What `PostgresDatabase` adds, named here without this file knowing which client it is. */

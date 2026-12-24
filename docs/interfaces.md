@@ -86,7 +86,8 @@ export interface PostgresDatabase<Tables> extends Database<Tables> {
 
 ```ts
 export interface Customers<Tables, Db extends Database<Tables> = Database<Tables>> {
-  // Throws customer_required when context.customerRef is null.
+  // Throws customer_required when context.customerRef is null or blank. It runs only the
+  // queries it built: one of across(), or of another customer, is customer_mismatch.
   for(context: Context): Db;
   // Every table, for a job or a list of the operator. The reason
   // goes to the log.
