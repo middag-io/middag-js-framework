@@ -19,6 +19,16 @@ A change that only adds is not a break and has no entry: an optional member, a n
 one of the lists that `contracts/values.json` marks as able to grow, a new export. Taking a
 value out of one of those lists is a break like any other.
 
+## Releases that ask nothing
+
+A release with no break has no entry above, because an entry there is the shape of a
+break and would read as one. A person who arrives at a version still wants to be told
+that there is nothing to do, so each release is named here once.
+
+- **0.2.0** — nothing. `@middag-io/framework` and `@middag-io/framework-hono` keep every
+  type of `0.1.0`. `@middag-io/framework-sql` is published for the first time: a project
+  of `0.1.0` that does not install it is not touched by it.
+
 ---
 
 <!-- Nothing has broken yet. The first entry goes above this line, newest first. -->

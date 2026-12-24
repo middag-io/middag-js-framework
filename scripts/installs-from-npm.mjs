@@ -1,6 +1,11 @@
-// What somebody who never saw this repository gets: the two packages from npm, in an
-// empty folder, and the example of the README of `framework-hono` answering `/health`.
+// What somebody who never saw this repository gets: the packages from npm, in an empty
+// folder, the example of the README of `framework-hono` answering `/health`, and the
+// program of `framework-sql` copying the migrations it publishes.
 // It is run by the `installs` job of .github/workflows/publish.yml, after a publish.
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   createApplication,
   createLogger,
@@ -9,6 +14,7 @@ import {
   loadConfig,
 } from "@middag-io/framework";
 import { createHttpApp, reply, route } from "@middag-io/framework-hono";
+import { sql } from "@middag-io/framework-sql";
 import { z } from "zod";
 
 const settings = z.object({ APP_NAME: z.string().min(1), API_KEY: z.custom(isSecret) });
@@ -48,3 +54,29 @@ if (answer.headers.get("x-request-id") === null) {
   process.exit(1);
 }
 process.stdout.write(`the packages installed from npm answer /health: ${said}\n`);
+
+// `framework-sql` is a library and a program, and the program reads the migrations of
+// the framework from its own folder once installed. `add-d1` copies them into an empty
+// folder, which is the one command that needs neither a database nor a credential: a
+// tarball published without `migrations/` copies nothing here and says so.
+if (typeof sql !== "function") {
+  process.stderr.write("@middag-io/framework-sql does not export `sql`\n");
+  process.exit(1);
+}
+
+const into = mkdtempSync(join(tmpdir(), "d1-"));
+// The program by its path under `node_modules`, and never `npx`, which would reach a
+// registry when the install left no binary behind — and then the test would pass on a
+// package it downloaded instead of the one that was just installed.
+const program = join("node_modules", ".bin", "framework-sql");
+const copied = spawnSync(program, ["add-d1", "--dir", into], { encoding: "utf8" });
+if (copied.status !== 0) {
+  process.stderr.write(`framework-sql add-d1 left with ${copied.status}: ${copied.stderr}`);
+  process.exit(1);
+}
+const migrations = readdirSync(into).filter((name) => name.endsWith(".sql"));
+if (migrations.length === 0) {
+  process.stderr.write("the package published no migration to copy\n");
+  process.exit(1);
+}
+process.stdout.write(`the program copied its migrations: ${migrations.join(", ")}\n`);

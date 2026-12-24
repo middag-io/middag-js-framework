@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vitest";
 // @ts-expect-error -- the script is JavaScript and has no types of its own.
-import { checkPack } from "../scripts/check-pack.mjs";
+import { ALLOWED, checkPack } from "../scripts/check-pack.mjs";
 // @ts-expect-error -- the same.
-import { atVersion, packagesOf } from "../scripts/pack.mjs";
+import { PACKED, atVersion, pack, packagesOf } from "../scripts/pack.mjs";
 
 type Finding = { package: string; about?: string; reason: string };
 
@@ -94,7 +94,7 @@ test("a file that nobody asked to publish is refused", () => {
   const findings = checkPack(packedInto([extra])) as Finding[];
 
   expect(findings.map((one) => one.about).sort()).toEqual([".npmrc", "test/secret.test.ts"]);
-  for (const finding of findings) expect(finding.reason).toContain("outside dist, src");
+  for (const finding of findings) expect(finding.reason).toContain("the file is outside");
 });
 
 test("a package with no LICENSE is refused", () => {
@@ -162,3 +162,63 @@ test("a package that is needed by another is packed before it", () => {
   // The example is private, and a private package is never published.
   expect(names).not.toContain("@middag-io/example-service");
 });
+
+test("every file a published package declares is one that `pack` copies", () => {
+  // `npm pack` reads `files` of the manifest, and `pack.mjs` copies a list of its own
+  // into the folder it packs from. What one names and the other does not copy is
+  // declared and absent: the tarball goes out without it and nothing says so. That is
+  // how `framework-sql` was about to be published with `files: ["migrations"]` and no
+  // migration in it, which is the folder its own program reads at run time.
+  const packages = packagesOf(resolve(import.meta.dirname, "..")) as {
+    manifest: { name: string; files?: string[] };
+  }[];
+
+  for (const { manifest } of packages) {
+    for (const named of manifest.files ?? []) {
+      expect(PACKED, `${manifest.name} declares ${named}`).toContain(named);
+    }
+  }
+});
+
+test("what `pack` copies, `check-pack` accepts", () => {
+  // The two lists are written apart and answer the same question, so a folder added to
+  // one and not to the other either never leaves or is refused on the way out.
+  for (const named of PACKED as string[]) {
+    const path = named.includes(".") ? named : `${named}/a-file`;
+    expect(
+      ALLOWED.some((allowed: string) => path === allowed || path.startsWith(allowed)),
+      named,
+    ).toBe(true);
+  }
+});
+
+test("a migration of the framework is not refused on the way out", () => {
+  const withMigrations = good("framework-sql");
+  withMigrations.files["migrations/postgres/0000_framework_migration.sql"] = "select 1;\n";
+  withMigrations.files["migrations/d1/0001_framework_environment.sql"] = "select 1;\n";
+
+  expect(checkPack(packedInto([withMigrations]))).toEqual([]);
+});
+
+// `npm pack` is run once for each package, and under the whole suite those three runs
+// take longer than the five seconds a test is given by default. The work is the same
+// work the release does.
+test(
+  "the packed database package carries the migrations its program reads",
+  { timeout: 60_000 },
+  () => {
+    // Read from the tarball and not from the tree: what is published is the tarball. The
+    // program resolves `<package>/migrations/<dialect>` at run time, from the folder it
+    // was installed in, so a tarball without them is a `migrate` that finds nothing.
+    const out = mkdtempSync(join(tmpdir(), "released-"));
+    pack(resolve(import.meta.dirname, ".."), "0.0.0-packed", out);
+
+    const tarball = join(out, "middag-io-framework-sql-0.0.0-packed.tgz");
+    const inside = spawnSync("tar", ["-tzf", tarball], { encoding: "utf8" });
+    expect(inside.status, inside.stderr).toBe(0);
+    const files = inside.stdout.split("\n").map((line) => line.replace(/^package\//, "").trim());
+
+    expect(files).toContain("migrations/postgres/0000_framework_migration.sql");
+    expect(files).toContain("migrations/d1/0001_framework_environment.sql");
+  },
+);
