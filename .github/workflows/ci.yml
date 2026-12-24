@@ -144,6 +144,45 @@ jobs:
           fi
           echo "A break, with its label and its entry in UPGRADING.md: it passes."
 
+  proof:
+    name: The proof runs whole against the local runtime
+    runs-on: ubuntu-latest
+    # The same Postgres as the suite: the proof makes a table of its own in it, with one
+    # prefix and invented data, and removes it again.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Nothing here is a credential of anybody's: the database is the service above, and
+      # the key closes a Worker that lives for the length of this job. The run in the
+      # cloud reads the same names, and there they are secrets of the repository.
+      PROOF_PREFIX: proofci
+      PROOF_KEY: a-key-of-this-job-only-and-nowhere-else
+      PROOF_DATABASE_OWNER_URL: postgres://postgres:test@127.0.0.1:55432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # It packs the packages, installs them in a folder of their own and builds the
+      # Worker from there, so this is also the one job that proves the packed files are
+      # a thing a Worker can be built out of at all.
+      - run: npm run proof:local
+
   audit:
     runs-on: ubuntu-latest
     steps:
@@ -156,7 +195,7 @@ jobs:
 
   ci-gate:
     if: always()
-    needs: [check, node-22, hono-4, contracts, audit]
+    needs: [check, node-22, hono-4, contracts, proof, audit]
     runs-on: ubuntu-latest
     steps:
       - name: The other jobs have to succeed
@@ -165,7 +204,8 @@ jobs:
             || [ "${{ needs.node-22.result }}" != "success" ] \
             || [ "${{ needs.hono-4.result }}" != "success" ] \
             || [ "${{ needs.contracts.result }}" != "success" ] \
+            || [ "${{ needs.proof.result }}" != "success" ] \
             || [ "${{ needs.audit.result }}" != "success" ]; then
-            echo "check=${{ needs.check.result }} node-22=${{ needs.node-22.result }} hono-4=${{ needs.hono-4.result }} contracts=${{ needs.contracts.result }} audit=${{ needs.audit.result }}"
+            echo "check=${{ needs.check.result }} node-22=${{ needs.node-22.result }} hono-4=${{ needs.hono-4.result }} contracts=${{ needs.contracts.result }} proof=${{ needs.proof.result }} audit=${{ needs.audit.result }}"
             exit 1
           fi

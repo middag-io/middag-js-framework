@@ -29,6 +29,23 @@ export default tseslint.config(
     },
   },
   {
+    // The program of the proof is Node.js, like the scripts above: it reads its
+    // environment, spawns `wrangler`, and asks a Worker over `fetch`. It is the host of
+    // the proof and never the thing being proved, which is the Worker in `proof/*/worker`.
+    files: ["proof/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        process: "readonly",
+        console: "readonly",
+        fetch: "readonly",
+        AbortSignal: "readonly",
+        setTimeout: "readonly",
+        performance: "readonly",
+        URL: "readonly",
+      },
+    },
+  },
+  {
     // `lib: dom` lets these compile in both packages, and neither runtime should see them.
     files: ["packages/*/src/**/*.ts"],
     rules: {

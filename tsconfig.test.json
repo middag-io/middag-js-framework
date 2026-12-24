@@ -13,6 +13,7 @@
     "packages/*/test/**/*.ts",
     "examples/*/test/**/*.ts",
     "examples/*/src/**/*.ts",
+    "proof/*/test/**/*.ts",
     "scripts/**/*.mjs",
     "vitest.config.ts",
     "eslint.config.js"

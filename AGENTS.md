@@ -172,6 +172,25 @@ read by nobody, and the script does not say so: that is its one limit.
   is 100% over `packages/*/src` when every address is there, and the run that has no
   database says so by name and relaxes it.
 
+## The proof with Hyperdrive
+
+`proof/hyperdrive` is the proof of middag-io/middag-js-framework#27: a Worker that runs
+the suites of the packages **as they were published**, and a program with `up`, `test`,
+`down` and `check` around it. `npm run proof:local` runs it whole against the local
+runtime, and the job `proof` of the CI runs that on every pull request.
+
+**It is not a workspace, and that is the point.** `npm ci` at the root links every
+workspace, so a `proof/` in `workspaces` would give the Worker a
+`node_modules/@middag-io/framework-sql` pointing at `packages/framework-sql`, and the
+proof would answer about the working tree instead of the tarball. Outside the list, the
+only one it can resolve is the one it installs from the packed file. It is guarded all
+the same: `eslint .` and `prettier --check .` read the whole tree, `proof/hyperdrive/worker`
+is a row of the table of imports above, and the tests of the program run in the suite
+under `proof/*/test/**`.
+
+A credential reaches the program from the environment and is written nowhere: the rule,
+and the guard that proves the rule held, are in `proof/hyperdrive/README.md`.
+
 ## Versions
 
 - Pinned exactly: `typescript@6.0.3`. `typescript-eslint` 8 accepts only versions below 6.1,

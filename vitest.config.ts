@@ -20,7 +20,11 @@ export default defineConfig({
         test: {
           name: "node",
           environment: "node",
-          include: [...include, "test/**/*.test.ts"],
+          // `proof/` is not a workspace and is not built by `tsc -b`: the Worker of the
+          // proof is compiled in the folder the packed packages are installed into, so
+          // that its imports can resolve nowhere else. Its program is Node.js, and these
+          // are its tests.
+          include: [...include, "test/**/*.test.ts", "proof/*/test/**/*.test.ts"],
           // A file that ends in `.workers.test.ts` asks for what only that runtime has,
           // such as `cloudflare:test`, and would not even load here.
           exclude: ["**/*.workers.test.ts"],
