@@ -128,8 +128,8 @@ log
 ```
 
 `level`, `event` and the fields of `with()` win over a field of the same name. An `event` is a
-stable name in `snake_case`; another text is written as it is and the line receives
-`"eventInvalid": true`. `debug` writes nothing unless `debug: true`.
+stable name in `snake_case`; another text is not written, because it may carry a value: the
+event becomes `invalid_event` and the line receives `"eventInvalid": true`. `debug` writes nothing unless `debug: true`.
 
 **What is hidden, in this order.** A `Secret` is always `[redacted]`, by its type alone. Then
 a name: at any depth, ignoring the case and every character that is not a letter or a number,
@@ -137,9 +137,12 @@ so `apiKey`, `api_key` and `API-KEY` are one name. The list is `token`, `secret`
 `passwd`, `pwd`, `apikey`, `privatekey`, `credential`, `authorization`, `cookie`, `sessionid`,
 `signature`, `cardnumber`, `cvv`, `cvc`, `cpf`, `email` and `phone`, and `hide` adds to it and
 never takes from it. Then a pattern, inside every text, including the message and the stack of
-an error: `Bearer` and what follows it, a JWT, an e-mail address, a CPF, a telephone number
-that starts with `+`, and what follows the `?` of an address. **The patterns run before the
-texts are cut**, so nothing is cut in half and let out.
+an error: `Bearer` and what follows it, a JWT, the user and the password of an address, a name
+of the list with its value (`password=…`), an e-mail address, a CPF, a telephone number that
+starts with `+`, and what follows the `?` of an address. **The log reads a
+limited part of a long text**, twice what it writes, and leaves out the piece the limit falls
+on; the patterns run on that part, and only then is it cut to what is written. So nothing is
+cut in half and let out.
 
 An error becomes its `name`, `message`, `code` when it has one, `stack` and `cause`, five
 causes deep. Nothing else it carries is written. A `bigint` becomes a text, a date becomes ISO
