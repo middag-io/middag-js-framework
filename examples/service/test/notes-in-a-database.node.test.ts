@@ -14,6 +14,7 @@ import type { Notes } from "../src/domain/notes.js";
 import { memoryNotes } from "../src/data/memory.js";
 import { databaseNotes } from "../src/data/notes.js";
 import type { Tables } from "../src/data/notes.js";
+import { asOneUser } from "../../../packages/framework-sql/test/support/users.js";
 
 // Not this file's own doing: the suite grew with the second barrier, and closing a pool
 // and dropping a database under load no longer fits in the ten seconds a hook is given by
@@ -83,7 +84,7 @@ describe.skipIf(verdict !== "run")("notes in Postgres", () => {
 
   beforeAll(async () => {
     own = await freshDatabase();
-    const { database } = await openPostgres<Tables>({ address: own.url, timeoutMs: 5_000 });
+    const { database } = await openPostgres<Tables>({ ...asOneUser(own.url), timeoutMs: 5_000 });
     // The migration of the example, applied once, as a deploy applies it.
     await database.run(asRaw(readFileSync("examples/service/migrations/0001_note.sql", "utf8")));
     // The example reads the package by its name, so its `Statement` is the one in `dist`;
@@ -113,7 +114,7 @@ describe.skipIf(verdict !== "run")("notes in Postgres", () => {
   });
 
   async function emptyIt(): Promise<void> {
-    const { database } = await openPostgres<Tables>({ address: own.url, timeoutMs: 5_000 });
+    const { database } = await openPostgres<Tables>({ ...asOneUser(own.url), timeoutMs: 5_000 });
     await database.run(asRaw("delete from note"));
   }
 });

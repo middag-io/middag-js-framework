@@ -15,6 +15,7 @@ import { closePools, openPostgres } from "../src/postgres.js";
 import { inWorker, LONGEST_MS } from "../src/worker.js";
 import { verdictOn, whyItFailed } from "./support/needs.js";
 import { DATABASE } from "./support/where.js";
+import { asOneUser } from "./support/users.js";
 
 const verdict = verdictOn(DATABASE !== undefined, process.env["CI"] === "true");
 
@@ -51,7 +52,7 @@ describe.skipIf(verdict !== "run")("from Node.js", () => {
 
   test("a limit a Worker may not give is taken here", async () => {
     const store = await openPostgres<Tables>({
-      address,
+      ...asOneUser(address),
       timeoutMs: LONGEST_MS + 10_000,
       runtime: "node",
     });
@@ -64,7 +65,11 @@ describe.skipIf(verdict !== "run")("from Node.js", () => {
     // The mirror of the Worker: there, one context is one connection and the second
     // query waits. Here `inContext` hands back the pool, and two queries of the same
     // context run at the same time — which is why the mistake below ends differently.
-    const store = await openPostgres<Tables>({ address, timeoutMs: 4000, runtime: "node" });
+    const store = await openPostgres<Tables>({
+      ...asOneUser(address),
+      timeoutMs: 4000,
+      runtime: "node",
+    });
     const context = createContext({ requestId: "two", origin: "api", log: memoryLogger() });
     const database = store.inContext(context);
 
@@ -84,7 +89,7 @@ describe.skipIf(verdict !== "run")("from Node.js", () => {
     // something: a store that measured the runtime and ignored what it was told would
     // make every Worker test of this package a test of Node.js.
     const refused = await openPostgres<Tables>({
-      address,
+      ...asOneUser(address),
       timeoutMs: LONGEST_MS + 1,
       runtime: "worker",
     }).then(
@@ -95,7 +100,11 @@ describe.skipIf(verdict !== "run")("from Node.js", () => {
   });
 
   test("the client of the outside, used inside a transaction, writes outside it", async () => {
-    const store = await openPostgres<Tables>({ address, timeoutMs: 4000, runtime: "node" });
+    const store = await openPostgres<Tables>({
+      ...asOneUser(address),
+      timeoutMs: 4000,
+      runtime: "node",
+    });
     const database = store.database;
 
     const outcome = await database

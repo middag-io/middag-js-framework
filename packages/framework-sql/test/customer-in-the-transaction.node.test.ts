@@ -15,6 +15,7 @@ import { migrate } from "../src/program/runner.js";
 import { closePools, openPostgres } from "../src/postgres.js";
 import { ask, folderOf, freshDatabase } from "./support/postgres.js";
 import { addressOf, verdictOn, whyItFailed } from "./support/needs.js";
+import { asOneUser } from "./support/users.js";
 
 const SLOW = 60_000;
 vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
@@ -76,7 +77,11 @@ async function given(): Promise<string> {
 
 /** A store of that database, and a context bound to one customer or to none. */
 async function storeFor(url: string, customerRef: string | null) {
-  const store = await openPostgres<Tables>({ address: url, timeoutMs: 5_000, runtime: "node" });
+  const store = await openPostgres<Tables>({
+    ...asOneUser(url),
+    timeoutMs: 5_000,
+    runtime: "node",
+  });
   const context = createContext({
     requestId: `of-${customerRef ?? "nobody"}`,
     origin: "api",

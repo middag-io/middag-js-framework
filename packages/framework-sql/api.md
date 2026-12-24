@@ -12,12 +12,13 @@ import type { HealthCheck } from '@middag-io/framework';
 import type { InferResult } from 'kysely';
 import { Insertable } from 'kysely';
 import type { Kysely } from 'kysely';
+import type { Secret } from '@middag-io/framework';
 import { Selectable } from 'kysely';
 import { sql } from 'kysely';
 import { Updateable } from 'kysely';
 
 // @public
-export type Barrier = "filter_only";
+export type Barrier = "users_apart" | "same_user" | "filter_only";
 
 export { ColumnType }
 
@@ -73,9 +74,20 @@ export { Insertable }
 export function openD1<Tables>(options: D1Options): Store<Tables>;
 
 // @public
+export function openPostgres<Tables>(options: PostgresOptions): Promise<PostgresStore<Tables>>;
+
+// @public
 export interface PostgresDatabase<Tables> extends Database<Tables> {
     // (undocumented)
     transaction<T>(work: (tx: Database<Tables>) => Promise<T>): Promise<T>;
+}
+
+// @public
+export interface PostgresOptions extends StoreOptions {
+    across?: Secret;
+    app: Secret;
+    framework: Secret | "same_user";
+    runtime?: "worker" | "node";
 }
 
 export { Selectable }

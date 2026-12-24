@@ -15,6 +15,7 @@ import type { Context } from "@middag-io/framework";
 import { memoryLogger } from "@middag-io/framework/testing";
 import { openPostgres } from "../../src/postgres.js";
 import type { PostgresStore } from "../../src/postgres.js";
+import { asOneUser } from "../support/users.js";
 
 interface Tables {
   note_of_worker: { id: string; text: string };
@@ -39,7 +40,7 @@ async function storeOf(env: Bindings, timeoutMs: number): Promise<PostgresStore<
   if (already !== undefined) return already;
   made += 1;
   const store = await openPostgres<Tables>({
-    address: env.DB.connectionString,
+    ...asOneUser(env.DB.connectionString),
     timeoutMs,
     runtime: "worker",
   });
@@ -71,7 +72,7 @@ export default {
     if (asked.pathname === "/too-long") {
       try {
         await openPostgres<Tables>({
-          address: env.DB.connectionString,
+          ...asOneUser(env.DB.connectionString),
           timeoutMs,
           runtime: "worker",
         });
