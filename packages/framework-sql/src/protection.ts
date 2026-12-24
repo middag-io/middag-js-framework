@@ -52,6 +52,25 @@ export const THE_POLICY =
 /** The name the framework gives its own policy. */
 export const THE_POLICY_NAME = "framework_customer";
 
+/**
+ * The other policy of the framework: the one that lets a migration through.
+ *
+ * `force row level security` holds for the owner, and the owner is who runs the
+ * migrations, so without this no migration can write to a table it has just protected —
+ * measured, and in both modes. It is made **for one role**, the one that ran
+ * `framework_protect`, so with the users apart `app` gains nothing from it. With one user
+ * for everything they are the same role, and the `README.md` says that is what the mode
+ * costs.
+ *
+ * It is named here so that it is not read as a policy somebody added: permissive policies
+ * add up, and a check that did not know this one would refuse every database the framework
+ * itself made.
+ */
+export const THE_MIGRATION_POLICY_NAME = "framework_one_user";
+
+/** What that policy says, which is checked like the other one and not taken on its name. */
+export const THE_MIGRATION_POLICY = "framework_is_migration()";
+
 /** What a relation of the database is, as the start reads it. */
 export interface Relation {
   /** `schema.name`, which is how every message here names one. */
@@ -328,8 +347,22 @@ export function whatIsUnprotected(
  */
 export function whatPolicyIsUnknown(policies: readonly Policy[]): readonly Finding[] {
   const mine = policies.filter((one) => !one.ofAnExtension && one.forTheUser && one.permissive);
-  const strangers = mine.filter((one) => one.policyName !== THE_POLICY_NAME).map((one) => one.name);
+  const ofTheFramework = [THE_POLICY_NAME, THE_MIGRATION_POLICY_NAME];
+  const strangers = mine
+    .filter((one) => !ofTheFramework.includes(one.policyName))
+    .map((one) => one.name);
+  // The one that lets a migration through is read like the other: by what it says, and
+  // never by its name alone. A policy of ours whose expression somebody changed is a
+  // stranger wearing our name, which is worse than a stranger.
+  const migrationChanged = mine
+    .filter(
+      (one) =>
+        one.policyName === THE_MIGRATION_POLICY_NAME &&
+        !(expressionOf(one.using) ?? "").includes(THE_MIGRATION_POLICY),
+    )
+    .map((one) => one.name);
   const ours = mine.filter((one) => one.policyName === THE_POLICY_NAME);
+  strangers.push(...migrationChanged);
 
   const changed = ours
     .filter((one) => expressionOf(one.using) !== THE_POLICY)

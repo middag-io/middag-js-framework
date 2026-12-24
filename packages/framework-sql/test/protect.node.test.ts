@@ -100,7 +100,10 @@ describe.skipIf(verdict !== "run")("framework_protect and framework_share", () =
                 (select count(*) from pg_policy p where p.polrelid = c.oid) as said
            from pg_class c where c.oid = 'invoice'::regclass`,
       ),
-    ).toBe("true true 1");
+      // Two policies: the one of the customer, and `framework_one_user` of
+      // middag-io/middag-js-framework#18, which lets through the role that runs the
+      // migrations and nobody else.
+    ).toBe("true true 2");
 
     // What the service may do with it, and with the sequence the `bigserial` made.
     expect(
@@ -128,7 +131,7 @@ describe.skipIf(verdict !== "run")("framework_protect and framework_share", () =
         url,
         "select count(*)::text as said from pg_policy where polrelid='invoice'::regclass",
       ),
-    ).toBe("1");
+    ).toBe("2");
     expect(
       await says(
         url,
@@ -212,7 +215,8 @@ describe.skipIf(verdict !== "run")("framework_protect and framework_share", () =
         url,
         "select count(*)::text as said from pg_policy where polrelid='invoice'::regclass",
       ),
-    ).toBe("1");
+      // Two: the one of the customer, and the one that lets a migration through.
+    ).toBe("2");
   });
 
   test("with no users written, nothing that grants a permission runs", async () => {
