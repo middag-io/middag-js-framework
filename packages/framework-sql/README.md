@@ -99,6 +99,11 @@ it. The row survives with no customer, and a row with no customer is shown to no
 policy compares it against the customer of the transaction, and a comparison with `null` is
 never true. The row is still there, holding whatever it held, and out of everybody's reach.
 
+**A unique key carries `customer_ref` too**, the primary key and every other one. Without it,
+a value that one customer already used is refused to the next one, and the refusal says that
+somebody has it. So it is `unique (customer_ref, number)`, and never `unique (number)`. The
+start does not check this one.
+
 ### What stops the start
 
 A store reads the catalogue once when it opens, and refuses to start rather than run over a
@@ -141,6 +146,10 @@ const store = await openPostgres({
 D1 has no open transaction: what is all or nothing goes in one `batch()`. So `transaction()`
 is in `PostgresDatabase` and not in `Database`, and a project that calls it on D1 does not
 compile.
+
+**Nothing outside the database is called inside `transaction()`:** no other system, no e-mail,
+no file. It is not undone with the rest, and the rows stay locked while it answers. It is
+called after the transaction ends.
 
 ## And the differences a type cannot carry
 
@@ -438,6 +447,11 @@ update framework_migration set state = 'done', finished_at = now()
 ```
 
 There is no migration that goes back. What undoes a change is a new migration that says so.
+
+**A migration adds, and what nobody uses any more goes in a later version.** For a while the
+previous version runs on the new tables: during the deploy, and again when somebody goes
+back to it. So a column leaves in two versions. The first one stops reading and writing it,
+and the migration that drops it comes with the next.
 
 ### The environment a database says it is
 
