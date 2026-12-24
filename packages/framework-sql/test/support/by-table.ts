@@ -21,7 +21,7 @@ export interface ByTableNeeds {
 export interface ByTableCase {
   readonly name: string;
   /** Said where only one of the two databases takes that form of query. */
-  readonly only?: "Postgres";
+  readonly only?: "Postgres" | "D1";
   run(needs: ByTableNeeds): Promise<unknown>;
   readonly wanted: unknown;
 }
@@ -318,6 +318,48 @@ export const BY_TABLE: readonly ByTableCase[] = [
         ),
       ),
     wanted: ["n1", "t1"],
+  },
+  {
+    name: "an expression that reads itself, with no word for it, is filtered where it reads a table",
+    // Postgres reads the name as a table there, and there is none.
+    only: "D1",
+    run: async ({ database: { query, run } }) =>
+      ids(
+        await run(
+          query
+            .with("every", (q) =>
+              q
+                .selectFrom("memo")
+                .select("memo.id as id")
+                .unionAll(
+                  q
+                    .selectFrom("memo_tag")
+                    // The types know the name only with the word.
+                    .innerJoin("every" as "memo", "every.id" as "memo.id", "memo_tag.memo_id")
+                    .select("memo_tag.id as id"),
+                ),
+            )
+            .selectFrom("every")
+            .select("id")
+            .orderBy("id"),
+        ),
+      ),
+    wanted: ["n1", "t1"],
+  },
+  {
+    name: "an expression that reads the one after it is not filtered there",
+    only: "D1",
+    run: async ({ database: { query, run } }) =>
+      ids(
+        await run(
+          query
+            .with("first", (q) => q.selectFrom("memo_tag").select("id"))
+            .with("memo_tag", (q) => q.selectFrom("memo").select("id"))
+            .selectFrom("first")
+            .select("id"),
+        ),
+      ),
+    wanted: ["n1"],
   },
   {
     name: "a common table expression is read under another name, and is not filtered again",

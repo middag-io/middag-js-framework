@@ -77,7 +77,7 @@ describe.skipIf(verdict !== "run")("the filter follows the table, on Postgres", 
     await own?.drop();
   });
 
-  for (const one of BY_TABLE) {
+  for (const one of BY_TABLE.filter((each) => each.only !== "D1")) {
     test(one.name, async () => {
       const saw = await one.run({
         database,

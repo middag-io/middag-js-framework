@@ -60,6 +60,12 @@ export interface Filtering {
   readonly customerRef: string;
   /** Tables of the project that belong to no customer, which are left alone. */
   readonly withoutCustomer: ReadonlySet<string>;
+  /**
+   * Whether every expression of a `with` knows every name of it, which is how SQLite reads
+   * one with or without the word `recursive`. Postgres does so only with the word. Said
+   * wrongly for Postgres, a table would be taken for an expression, so absent is no.
+   */
+  readonly everyNameKnown?: boolean;
 }
 
 /**
@@ -135,8 +141,8 @@ class ByCustomer extends OperationNodeTransformer {
    * called `note` filtered in a query where some other query has a `note` of its own.
    *
    * A layer fills as the expressions are walked, in the order the database makes them
-   * known: an expression sees the ones before it, and not itself, unless the `with` is
-   * recursive. A name that is not known yet is taken for the table it would be.
+   * known: on Postgres an expression sees the ones before it, and not itself, unless the
+   * `with` is recursive; on SQLite it sees them all. A name that is not known yet is taken for the table it would be.
    */
   readonly #named: string[][] = [];
 
@@ -210,7 +216,8 @@ class ByCustomer extends OperationNodeTransformer {
 
   /** The expressions of a `with`, each walked knowing only the names the database would. */
   #expressions(With: WithNode, known: string[]): WithNode {
-    if (With.recursive === true) known.push(...With.expressions.map(madeBy));
+    const all = With.recursive === true || this.#filtering.everyNameKnown === true;
+    if (all) known.push(...With.expressions.map(madeBy));
     const expressions = With.expressions.map((expression) => {
       const walked = this.transformNode(expression);
       known.push(madeBy(expression));
@@ -537,6 +544,8 @@ export function customersOf<Tables, Db extends Database<Tables>>(
      * reads like a right one.
      */
     readonly acrossWith?: ((context: Context) => Db) | undefined;
+    /** See {@link Filtering.everyNameKnown}: on for D1, which is SQLite. */
+    readonly everyNameKnown?: boolean;
     /**
      * Off, the filter is not put into the query. It is here for the tests that prove each
      * form of query reads another customer's rows **without** it: a form that still passes
@@ -548,13 +557,17 @@ export function customersOf<Tables, Db extends Database<Tables>>(
 ): Customers<Tables, Db> {
   const withoutCustomer = new Set(options.withoutCustomer ?? []);
   const filtering = options.filtering ?? true;
+  const everyNameKnown = options.everyNameKnown ?? false;
 
   return {
     for(context: Context): Db {
       const customerRef = customerOf(context);
       const database = databaseFor(context);
       if (!filtering) return database;
-      return boundTo(database, compiler.withPlugin(filterFor({ customerRef, withoutCustomer })));
+      return boundTo(
+        database,
+        compiler.withPlugin(filterFor({ customerRef, withoutCustomer, everyNameKnown })),
+      );
     },
     across(context: Context, reason: string): Db {
       const said = reasonOf(reason);

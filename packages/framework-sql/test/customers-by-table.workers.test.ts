@@ -31,7 +31,7 @@ beforeEach(async () => {
   for (const statement of TABLES_BACK) await d1.exec(statement);
 });
 
-for (const one of BY_TABLE.filter((each) => each.only === undefined)) {
+for (const one of BY_TABLE.filter((each) => each.only !== "Postgres")) {
   test(one.name, async () => {
     const saw = await one.run({
       database,
