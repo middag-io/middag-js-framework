@@ -144,6 +144,13 @@ export async function inOneTransaction<T>(
   options: StoreOptions,
   work: (send: Send, doom: (error: unknown) => void) => Promise<T>,
   now: () => number = Date.now,
+  /**
+   * The customer this transaction belongs to, which the policies of the database compare
+   * each row against. Empty is a transaction of no customer, and under the policies of
+   * `middag-io/middag-js-framework#17` it reads **nothing**: that is the answer a query
+   * that forgot the customer is meant to get.
+   */
+  customerRef: string = "",
 ): Promise<T> {
   const clock: Clock = { startedAt: now(), timeoutMs: options.timeoutMs };
   const doing: Doing = { when: "before_commit", connectionLost: false };
@@ -177,10 +184,20 @@ export async function inOneTransaction<T>(
     // `transaction_timeout` sits a second above our own on purpose: when the two are equal
     // Postgres closes the connection instead of stopping the query, and a closed connection
     // says less than a stopped query does.
+    // One trip, and **one statement**: the limits and the customer together.
+    //
+    // `set_config(..., true)` is `set local` written as a function, so it ends with the
+    // transaction — which is what keeps a connection from carrying one customer back to
+    // the pool and handing it to the next. It is written this way rather than as four
+    // `set local` because a statement that carries a parameter cannot be one of several
+    // in a trip, and the customer **has** to be a parameter: it is a value that arrived
+    // from outside, and the only place it may be read is as data.
     await client.query(
-      `set local statement_timeout = ${left}; ` +
-        `set local idle_in_transaction_session_timeout = ${left}; ` +
-        `set local transaction_timeout = ${options.timeoutMs + 1000}`,
+      `select set_config('statement_timeout', $1, true),
+              set_config('idle_in_transaction_session_timeout', $1, true),
+              set_config('transaction_timeout', $2, true),
+              set_config('framework.customer_ref', $3, true)`,
+      [String(left), String(options.timeoutMs + 1000), customerRef],
     );
 
     // What went wrong first, whether or not the project caught it. A transaction that
@@ -447,7 +464,11 @@ export async function openPostgres<Tables>(
   ];
 
   const inContext = (context: Context): PostgresDatabase<Tables> =>
-    storeOn<Tables>(compiler, mine, forContext(context), options);
+    // The customer of the context, or empty when it carries none. Empty is not a hole:
+    // under the policies it reads nothing, which is the answer a query of no customer is
+    // meant to get. `customerOf` refuses instead, and refusing is for the filter to do
+    // where a customer is required, not for every transaction a context ever opens.
+    storeOn<Tables>(compiler, mine, forContext(context), options, context.customerRef ?? "");
 
   return {
     // Until middag-io/middag-js-framework#17 the policies are not there, so what this
@@ -471,49 +492,68 @@ function storeOn<Tables>(
   mine: object,
   lends: Lends,
   options: StoreOptions,
+  customerRef: string = "",
 ): PostgresDatabase<Tables> {
   return {
     query: compiler,
     async run<Q extends Compilable<unknown>>(query: Q): Promise<InferResult<Q>> {
-      return inOneTransaction(lends, options, async (send) => {
-        const answered = await send(query.compile());
-        return answered.rows as InferResult<Q>;
-      });
+      return inOneTransaction(
+        lends,
+        options,
+        async (send) => {
+          const answered = await send(query.compile());
+          return answered.rows as InferResult<Q>;
+        },
+        Date.now,
+        customerRef,
+      );
     },
     expectRows(query: Compilable<unknown>, rows: number, code?: string): Statement {
       return heldStep(mine, { write: query, rows, code: code ?? "rows_unexpected" });
     },
     async atomic(steps: readonly (Compilable<unknown> | Statement)[]): Promise<void> {
-      await inOneTransaction(lends, options, async (send, doom) => {
-        await databaseOn<Tables>(compiler, mine, send, doom).atomic(steps);
-      });
+      await inOneTransaction(
+        lends,
+        options,
+        async (send, doom) => {
+          await databaseOn<Tables>(compiler, mine, send, doom).atomic(steps);
+        },
+        Date.now,
+        customerRef,
+      );
     },
     async transaction<T>(work: (tx: Database<Tables>) => Promise<T>): Promise<T> {
-      return inOneTransaction(lends, options, async (send, doom) => {
-        let open = true;
-        const inside = databaseOn<Tables>(
-          compiler,
-          mine,
-          async (query) => {
-            // A `tx` kept past its `transaction()` would send on a connection that is back
-            // in the pool, and so into somebody else's transaction.
-            if (!open) {
-              throw new AppError({
-                kind: "internal",
-                code: "transaction_ended",
-                message: "This transaction has ended, and nothing more can be sent on it.",
-              });
-            }
-            return send(query);
-          },
-          doom,
-        );
-        try {
-          return await work(inside);
-        } finally {
-          open = false;
-        }
-      });
+      return inOneTransaction(
+        lends,
+        options,
+        async (send, doom) => {
+          let open = true;
+          const inside = databaseOn<Tables>(
+            compiler,
+            mine,
+            async (query) => {
+              // A `tx` kept past its `transaction()` would send on a connection that is back
+              // in the pool, and so into somebody else's transaction.
+              if (!open) {
+                throw new AppError({
+                  kind: "internal",
+                  code: "transaction_ended",
+                  message: "This transaction has ended, and nothing more can be sent on it.",
+                });
+              }
+              return send(query);
+            },
+            doom,
+          );
+          try {
+            return await work(inside);
+          } finally {
+            open = false;
+          }
+        },
+        Date.now,
+        customerRef,
+      );
     },
   };
 }
