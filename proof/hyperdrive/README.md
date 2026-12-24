@@ -35,7 +35,7 @@ Worker over HTTP — and it is never the thing being proved.
 ```bash
 PROOF_PREFIX=proofone \
 PROOF_KEY=a-key-long-enough-to-be-one \
-PROOF_DATABASE_OWNER_URL=postgres://… \
+PROOF_DATABASE_ADMIN_URL=postgres://… \
 npm run proof:local
 ```
 
@@ -57,7 +57,7 @@ address of the last one is the easiest default to write by mistake.
 | -------------------------- | ---------- | ----------------------------------------------------------------------------- |
 | `PROOF_PREFIX`             | both       | The one prefix every name of the run starts with                              |
 | `PROOF_KEY`                | both       | The key that closes every route of the Worker                                 |
-| `PROOF_DATABASE_OWNER_URL` | both       | A database that already exists, with an administrator of it                   |
+| `PROOF_DATABASE_ADMIN_URL` | both       | A database that already exists, with an administrator of it                   |
 | `PROOF_CLOUDFLARE_ACCOUNT` | cloud only | The account the Hyperdrive configurations are made in                         |
 | `PROOF_CLOUDFLARE_TOKEN`   | cloud only | A token of that account                                                       |
 | `PROOF_PORT`               | neither    | Optional: the port of the local Worker, which otherwise comes from the folder |
@@ -81,6 +81,39 @@ The address of the database reaches `pg` and the environment of `wrangler dev`. 
 never a command line and never a file. The key of the run is made for the run, and is the
 one value passed to `wrangler dev` as a `--var`.
 
+## What `up` builds, and with what
+
+The database of a run is built the way the `README.md` of `@middag-io/framework-sql`
+tells a project to build one, with the files that were installed from the packed file and
+never with anything written here:
+
+1. the administrator makes the database `<prefix>`;
+2. it runs `node_modules/@middag-io/framework-sql/users.sql`, once, which makes
+   `<prefix>_owner`, `<prefix>_app`, `<prefix>_framework` and `<prefix>_across` and takes
+   `connect` away from everybody else;
+3. it gives the three users of the service a password made for this run;
+4. the database is handed to its owner, and `node_modules/.bin/framework-sql migrate`
+   applies the migrations of the framework and then those of `proof/hyperdrive/migrations`,
+   with `--users apart`.
+
+`psql` has to be on the machine: `users.sql` is a script of `psql`, with `\if` and
+`\gexec` in it.
+
+**Two things were found by doing this, and neither is the proof's to fix.**
+
+- **`customers.across()` has no rights on a protected table.** `framework_protect` grants
+  to the user of the service alone, `users.sql` grants `connect` and no more, and `force
+row level security` leaves a user with no policy of its own seeing nothing. Measured on
+  a database built as above: `permission denied for table memo`, for a read and for a
+  write. Both suites the package publishes reach the database through that door, so
+  neither can run here yet; they answer `not answered here`, by name, with the issue that
+  gives the across user what it needs.
+- **`users.sql`, run by a non-superuser administrator on Postgres 16 or newer, refuses
+  itself.** Since 16, a role made by somebody with `CREATEROLE` has its maker as a member,
+  and the check inside `users.sql` reads that as _a user of the framework belongs to
+  another role_. Run as a superuser, which is what the suite of the package does, it does
+  not happen. The proof is given a superuser for now.
+
 ## The two checks the proof makes of itself
 
 Without them the green answers prove nothing: a run that never reached Hyperdrive answers
@@ -100,10 +133,11 @@ there is no query cache here, and each context opens a connection of its own. Th
 
 - **The place `cloud`.** It is the run that needs an account, and a maintainer approves
   the resources of it first. The program says so and leaves, instead of pretending.
-- **The suites of the database.** `@middag-io/framework-sql` exports no way to open a
-  store: every test in this repository reaches into `src/` for `openPostgres`, which a
-  package installed from npm does not have. `middag-io/middag-js-framework#18` is what
-  exports it, and the suites of #15, #17 and #20 arrive here through
-  `@middag-io/framework-sql/testing` when it has. What the Worker answers today is that
-  the packed packages are the ones it imports, and that the `testing` entry resolves
-  inside a Worker — which is the thing those suites will arrive by.
+- **The suites of the database**, for the reason above: both reach the database through
+  `customers.across()`. What the Worker answers today is that the store opens through
+  Hyperdrive from the packed package, that a table of nobody's is read through the filter,
+  and that a row written with no customer named anywhere in the query comes back carrying
+  the customer of the context.
+- **The three defects put on purpose** that the issue asks for. They live in the staged
+  folder, where a copy of the packages can be broken one at a time, and they come with the
+  suites.

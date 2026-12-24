@@ -17,5 +17,16 @@
   // runtime the address comes from
   // CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_DB of the environment, which is where
   // a credential belongs and a file is not.
-  "hyperdrive": [{ "binding": "DB", "id": "0000000000000000000000000000000f" }],
+  // One configuration for each user of middag-io/middag-js-framework#18. `id` is written
+  // by `up` for a run in the cloud; in the local runtime the address of each one comes
+  // from CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING> of the environment,
+  // which is where a credential belongs and a file is not.
+  //
+  // The third user, `across`, has no binding here yet: on a database built the way the
+  // README says it has no rights on a protected table, so a configuration for it would
+  // point at a user that cannot read anything. See `proof/hyperdrive/README.md`.
+  "hyperdrive": [
+    { "binding": "DB_APP", "id": "0000000000000000000000000000000a" },
+    { "binding": "DB_FRAMEWORK", "id": "0000000000000000000000000000000f" },
+  ],
 }

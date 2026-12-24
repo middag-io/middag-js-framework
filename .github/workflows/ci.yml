@@ -167,7 +167,7 @@ jobs:
       # cloud reads the same names, and there they are secrets of the repository.
       PROOF_PREFIX: proofci
       PROOF_KEY: a-key-of-this-job-only-and-nowhere-else
-      PROOF_DATABASE_OWNER_URL: postgres://postgres:test@127.0.0.1:55432/postgres
+      PROOF_DATABASE_ADMIN_URL: postgres://postgres:test@127.0.0.1:55432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
