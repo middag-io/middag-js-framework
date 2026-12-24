@@ -198,7 +198,13 @@ describe.skipIf(verdict !== "run")("what app may do with a table of the framewor
       url,
       "select polname from pg_policy where polrelid = 'kept'::regclass order by polname",
     );
-    expect(policies.map((one) => one.polname)).toEqual(["framework_all", "framework_app"]);
+    // `framework_one_user` is the policy of middag-io/middag-js-framework#18 that lets the
+    // role which runs the migrations through. It is made once as well.
+    expect(policies.map((one) => one.polname)).toEqual([
+      "framework_all",
+      "framework_app",
+      "framework_one_user",
+    ]);
   });
 
   // The access table of middag-io/middag-js-framework#19 is not given `read` here yet:

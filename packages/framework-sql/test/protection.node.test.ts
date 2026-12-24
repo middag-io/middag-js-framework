@@ -200,6 +200,49 @@ describe.skipIf(verdict !== "run")("the second barrier, as the catalogue has it"
     ]);
   });
 
+  test("the policy that lets a migration through is read by what it says, not by its name", async () => {
+    // It is the other policy of this framework, and it is checked like the first one: a
+    // policy of ours whose expression somebody changed is a stranger wearing our name,
+    // which is worse than a stranger, because the name is what a reader trusts.
+    expect(
+      await findingsOf(`
+        drop policy if exists framework_one_user on invoice;
+        create policy framework_one_user on invoice using (true) with check (true);
+      `),
+    ).toEqual(["policy_unknown public.invoice.framework_one_user"]);
+  });
+
+  test("and the one the framework itself makes is not said", async () => {
+    // The other half of the pair. Without it, a check that refused every
+    // `framework_one_user` would pass the test above and refuse every database this
+    // framework ever made.
+    expect(
+      await findingsOf(`
+        -- This fixture is a bare database and not one the migrations ran on, so the
+        -- function the policy names has to exist here for the policy to be made at all.
+        create function framework_is_migration() returns boolean language sql stable
+          as $$ select false $$;
+        drop policy if exists framework_one_user on invoice;
+        create policy framework_one_user on invoice
+          using (framework_is_migration()) with check (framework_is_migration());
+      `),
+    ).toEqual([]);
+  });
+
+  test("one of ours with no reading half at all is said too", async () => {
+    // A policy made `for insert` has no `using` — it decides writes and leaves reads to
+    // whatever else is there. Wearing the name of the one that lets a migration through,
+    // it would be read as that one by anything that only compared what it does say.
+    expect(
+      await findingsOf(`
+        create function framework_is_migration() returns boolean language sql stable
+          as $$ select false $$;
+        drop policy if exists framework_one_user on invoice;
+        create policy framework_one_user on invoice for insert with check (true);
+      `),
+    ).toEqual(["policy_unknown public.invoice.framework_one_user"]);
+  });
+
   test("a policy of ours whose reading half drifted is said, with its writing half ours", async () => {
     // Only `using` is wrong here. A fixture with both halves wrong would pass even if the
     // reading half were never compared, and the reading half is the one that decides what

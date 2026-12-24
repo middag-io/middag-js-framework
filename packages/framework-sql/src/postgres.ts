@@ -13,7 +13,7 @@ import { Pool } from "pg";
 import type { PoolClient } from "pg";
 import type { Context } from "@middag-io/framework";
 import { AppError } from "@middag-io/framework";
-import type { HealthCheck, HealthStatus, Secret } from "@middag-io/framework";
+import type { HealthCheck, HealthStatus, Logger, Secret } from "@middag-io/framework";
 import type { Database, PostgresDatabase, Statement, Store, StoreOptions } from "./client.js";
 import { customersOf } from "./customers.js";
 import { ofContext, onePerCall } from "./lending.js";
@@ -430,6 +430,8 @@ export interface PostgresOptions extends StoreOptions {
   framework: Secret | "same_user";
   /** Only for a service that uses `customers.across()`. */
   across?: Secret;
+  /** Where the warning of `same_user` goes. A store with none says nothing. */
+  log?: Logger;
   /** Which runtime to behave as. Only a test says it; everything else is measured. */
   runtime?: "worker" | "node";
 }
@@ -453,6 +455,15 @@ export async function openPostgres<Tables>(
   if (worker) refuseLongLimit(options.timeoutMs);
 
   const sameUser = options.framework === "same_user";
+  // Said once, at the start, and not where it would be read as the answer to one request.
+  // What this mode does not stop is in the `README.md`: plain SQL of an attacker inside
+  // the service can set either mark, or another customer. It is weaker than being apart,
+  // and a service that runs this way should be able to find that out from its own log.
+  if (sameUser) {
+    options.log?.log("warn", "database_same_user", {
+      says: "one user for the service, the migrations and the tables of the framework",
+    });
+  }
   const appAddress = options.app.reveal();
   const acrossAddress = options.across?.reveal();
 

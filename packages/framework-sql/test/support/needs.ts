@@ -47,6 +47,7 @@ export const NEEDS: readonly Needs[] = [
       "packages/framework-sql/test/db-users.node.test.ts",
       "packages/framework-sql/test/access.node.test.ts",
       "packages/framework-sql/test/internal.node.test.ts",
+      "packages/framework-sql/test/one-user.node.test.ts",
       "packages/framework-sql/test/from-node.node.test.ts",
     ],
   },
