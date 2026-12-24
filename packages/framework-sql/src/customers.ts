@@ -24,6 +24,7 @@ import {
   OnConflictNode,
   OperationNodeTransformer,
   OperatorNode,
+  ParensNode,
   PrimitiveValueListNode,
   QueryNode,
   ReferenceNode,
@@ -35,6 +36,7 @@ import {
 } from "kysely";
 import type {
   ColumnUpdateNode,
+  CommonTableExpressionNode,
   Kysely,
   WithNode,
   KyselyPlugin,
@@ -43,6 +45,7 @@ import type {
   PluginTransformResultArgs,
   QueryResult,
   RootOperationNode,
+  SchemableIdentifierNode,
   UnknownRow,
 } from "kysely";
 import { KNOWN, REFUSED } from "./nodes.js";
@@ -130,6 +133,10 @@ class ByCustomer extends OperationNodeTransformer {
    * by afterwards is **not** filtered again, because what it hands out is whatever it
    * selected and need not carry the column at all. The layers are what keeps a table
    * called `note` filtered in a query where some other query has a `note` of its own.
+   *
+   * A layer fills as the expressions are walked, in the order the database makes them
+   * known: an expression sees the ones before it, and not itself, unless the `with` is
+   * recursive. A name that is not known yet is taken for the table it would be.
    */
   readonly #named: string[][] = [];
 
@@ -139,62 +146,96 @@ class ByCustomer extends OperationNodeTransformer {
   }
 
   protected override transformSelectQuery(node: SelectQueryNode): SelectQueryNode {
-    return this.#inScope(node.with, () => {
-      const after = super.transformSelectQuery(node);
+    return this.#inScope(node, (rest) => {
+      const after = super.transformSelectQuery(rest);
       const joined =
         after.joins === undefined ? after : { ...after, joins: this.#joins(after.joins) };
-      return this.#whereFor(joined, this.#namesOf(after.from?.froms ?? []));
+      return this.#whereFor(joined, this.#namesRead(after.from?.froms ?? []));
     });
   }
 
   protected override transformUpdateQuery(node: UpdateQueryNode): UpdateQueryNode {
-    return this.#inScope(node.with, () => {
-      const after = super.transformUpdateQuery(node);
+    return this.#inScope(node, (rest) => {
+      const after = super.transformUpdateQuery(rest);
       this.#refuseAChangeOfCustomer(after.updates);
-      const tables = [
-        ...(after.table === undefined ? [] : [after.table]),
-        ...(after.from?.froms ?? []),
+      const names = [
+        ...this.#namesWritten(after.table === undefined ? [] : [after.table]),
+        ...this.#namesRead(after.from?.froms ?? []),
       ];
       const joined =
         after.joins === undefined ? after : { ...after, joins: this.#joins(after.joins) };
-      return this.#whereFor(joined, this.#namesOf(tables));
+      return this.#whereFor(joined, names);
     });
   }
 
   protected override transformDeleteQuery(node: DeleteQueryNode): DeleteQueryNode {
-    return this.#inScope(node.with, () => {
-      const after = super.transformDeleteQuery(node);
-      const tables = [...after.from.froms, ...(after.using?.tables ?? [])];
+    return this.#inScope(node, (rest) => {
+      const after = super.transformDeleteQuery(rest);
+      const names = [
+        ...this.#namesWritten(after.from.froms),
+        ...this.#namesRead(after.using?.tables ?? []),
+      ];
       const joined =
         after.joins === undefined ? after : { ...after, joins: this.#joins(after.joins) };
-      return this.#whereFor(joined, this.#namesOf(tables));
+      return this.#whereFor(joined, names);
     });
   }
 
   protected override transformInsertQuery(node: InsertQueryNode): InsertQueryNode {
-    return this.#inScope(node.with, () => {
-      const after = super.transformInsertQuery(node);
-      const into = after.into === undefined ? undefined : nameOf(after.into);
-      if (into === undefined || !this.#filters(into)) return after;
-      return this.#insert(after, into);
+    return this.#inScope(node, (rest) => {
+      const after = super.transformInsertQuery(rest);
+      const [into] = this.#namesWritten(after.into === undefined ? [] : [after.into]);
+      return into === undefined ? after : this.#insert(after, into);
     });
   }
 
-  /** One query's walk, with the names its own `with` makes known while it lasts. */
-  #inScope<T>(With: WithNode | undefined, walk: () => T): T {
-    this.#named.push(namesMadeBy(With));
+  /**
+   * One query's walk, with the names its own `with` makes known while it lasts.
+   *
+   * The `with` is walked first and on its own: what the rest of the query reads can only
+   * be told once every name of it is known, and each of its expressions knows fewer.
+   */
+  #inScope<Q extends { readonly with?: WithNode }>(node: Q, walk: (rest: Q) => Q): Q {
+    const { with: With, ...rest } = node;
+    const known: string[] = [];
+    this.#named.push(known);
     try {
-      return walk();
+      if (With === undefined) return walk(node);
+      const walked = this.#expressions(With, known);
+      return { ...walk(rest as Q), with: walked };
     } finally {
       this.#named.pop();
     }
   }
 
-  /** Whether a table of this name carries a customer at all. */
-  #filters(table: string | undefined): boolean {
-    if (table === undefined) return false;
-    if (this.#named.some((layer) => layer.includes(table))) return false;
-    return !this.#filtering.withoutCustomer.has(table);
+  /** The expressions of a `with`, each walked knowing only the names the database would. */
+  #expressions(With: WithNode, known: string[]): WithNode {
+    if (With.recursive === true) known.push(...With.expressions.map(madeBy));
+    const expressions = With.expressions.map((expression) => {
+      const walked = this.transformNode(expression);
+      known.push(madeBy(expression));
+      return walked;
+    });
+    return { ...With, expressions };
+  }
+
+  /** Whether a name with no schema stands, here, for a query and not for a table. */
+  #isAQuery(table: SchemableIdentifierNode): boolean {
+    if (table.schema !== undefined) return false;
+    return this.#named.some((layer) => layer.includes(table.identifier.name));
+  }
+
+  /**
+   * Whether this table was declared as one of no customer.
+   *
+   * A declaration with no schema is of `public`, which is how the start of a service reads
+   * it too: a table of that name in another schema is another table, and is filtered.
+   */
+  #isOfNoCustomer({ schema, identifier }: SchemableIdentifierNode): boolean {
+    const declared = this.#filtering.withoutCustomer;
+    if (schema === undefined) return declared.has(identifier.name);
+    if (declared.has(`${schema.name}.${identifier.name}`)) return true;
+    return schema.name === "public" && declared.has(identifier.name);
   }
 
   /** `<name>.customer_ref = <the customer>`, for one table or alias of the query. */
@@ -207,15 +248,38 @@ class ByCustomer extends OperationNodeTransformer {
   }
 
   /**
-   * The names a condition is written against: the alias where there is one, and the table
-   * where there is not. A `from` that is a subquery is not one of them — the subquery was
-   * filtered by itself, and the rows it hands out may not even carry the column.
+   * The names a condition is written against, for what a query **reads**: the alias where
+   * there is one, and the table where there is not. Which of them need one is decided by
+   * the table and never by that name, which is whatever the query chose to call it.
+   *
+   * A `from` that is a subquery is not one of them — the subquery was filtered by itself,
+   * and the rows it hands out may not even carry the column. Neither is a common table
+   * expression, for the same reason.
    */
-  #namesOf(froms: readonly OperationNode[]): readonly string[] {
+  #namesRead(froms: readonly OperationNode[]): readonly string[] {
     const names: string[] = [];
     for (const from of froms) {
-      const name = nameOf(from);
-      if (this.#filters(name) && name !== undefined) names.push(name);
+      const named = tableOf(from);
+      if (named === undefined) {
+        refuseWhatMayBeATable(from);
+        continue;
+      }
+      if (this.#isAQuery(named.table) || this.#isOfNoCustomer(named.table)) continue;
+      names.push(named.name);
+    }
+    return names;
+  }
+
+  /**
+   * The same for what a query **writes**. The target of a write is a table, whatever the
+   * `with` beside it calls its own expressions, so those names are not asked about here.
+   */
+  #namesWritten(targets: readonly OperationNode[]): readonly string[] {
+    const names: string[] = [];
+    for (const target of targets) {
+      const named = tableOf(target);
+      if (named === undefined) throw unreadable(target);
+      if (!this.#isOfNoCustomer(named.table)) names.push(named.name);
     }
     return names;
   }
@@ -223,8 +287,8 @@ class ByCustomer extends OperationNodeTransformer {
   /** Every join, with the condition in its `on` so that a left join stays a left join. */
   #joins(joins: readonly JoinNode[]): readonly JoinNode[] {
     return joins.map((join) => {
-      const name = nameOf(join.table);
-      if (name === undefined || !this.#filters(name)) return join;
+      const [name] = this.#namesRead([join.table]);
+      if (name === undefined) return join;
       const condition = this.#condition(name);
       if (alreadySays(join.on?.on, condition)) return join;
       return JoinNode.cloneWithOn(join, condition);
@@ -322,14 +386,9 @@ class ByCustomer extends OperationNodeTransformer {
   }
 }
 
-/** The names a `with` makes, which stand for a query and not for a table of the project. */
-function namesMadeBy(With: WithNode | undefined): string[] {
-  const names: string[] = [];
-  for (const expression of With?.expressions ?? []) {
-    const name = expression.name.table.table.identifier.name;
-    names.push(name);
-  }
-  return names;
+/** The name an expression of a `with` makes, which stands for a query and not for a table. */
+function madeBy(expression: CommonTableExpressionNode): string {
+  return expression.name.table.table.identifier.name;
 }
 
 /** Whether a tree of conditions already holds this very one. */
@@ -366,13 +425,45 @@ function saidIn(node: Record<string, unknown>): string[] {
   return Object.keys(node).filter((name) => node[name] !== undefined);
 }
 
-/** The name a condition is written against: the alias, or the table, or neither. */
-function nameOf(node: OperationNode): string | undefined {
-  if (TableNode.is(node)) return node.table.identifier.name;
-  if (AliasNode.is(node) && IdentifierNode.is(node.alias)) {
-    return TableNode.is(node.node) ? node.alias.name : undefined;
+/** A table of a query: which one it is, and the name the query knows it by. */
+interface Named {
+  readonly table: SchemableIdentifierNode;
+  readonly name: string;
+}
+
+/** The table a node names, or nothing where it names none. */
+function tableOf(node: OperationNode): Named | undefined {
+  if (TableNode.is(node)) return { table: node.table, name: node.table.identifier.name };
+  if (AliasNode.is(node) && TableNode.is(node.node) && IdentifierNode.is(node.alias)) {
+    return { table: node.node.table, name: node.alias.name };
   }
   return undefined;
+}
+
+/**
+ * What a query may read that is no table: a query of its own, which was filtered where it
+ * stands, a list of values, and what a function answers.
+ */
+const NO_TABLE: ReadonlySet<string> = new Set([
+  "AggregateFunctionNode",
+  "FunctionNode",
+  "SelectQueryNode",
+  "ValuesNode",
+]);
+
+/** Stops at a source that is neither a table nor one of the kinds that hold none. */
+function refuseWhatMayBeATable(from: OperationNode): void {
+  let node = AliasNode.is(from) ? from.node : from;
+  while (ParensNode.is(node)) node = node.node;
+  if (!NO_TABLE.has(node.kind)) throw unreadable(node);
+}
+
+function unreadable(node: OperationNode): AppError {
+  return new AppError({
+    kind: "internal",
+    code: "query_node_unknown",
+    message: `The filter by customer cannot tell which table this node names: ${node.kind}.`,
+  });
 }
 
 function isValues(
