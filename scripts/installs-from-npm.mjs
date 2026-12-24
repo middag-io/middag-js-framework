@@ -3,7 +3,7 @@
 // program of `framework-sql` copying the migrations it publishes.
 // It is run by the `installs` job of .github/workflows/publish.yml, after a publish.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -80,3 +80,13 @@ if (migrations.length === 0) {
   process.exit(1);
 }
 process.stdout.write(`the program copied its migrations: ${migrations.join(", ")}\n`);
+
+// The README of `framework-sql` tells whoever owns the database to run this file once,
+// by this path, before the first migration. A package that does not carry it sends them
+// to a file that is not there.
+const usersSql = join("node_modules", "@middag-io", "framework-sql", "users.sql");
+if (!existsSync(usersSql)) {
+  process.stderr.write(`the package published no ${usersSql}, which its README says to run\n`);
+  process.exit(1);
+}
+process.stdout.write("the file the README says to run is in the package: users.sql\n");
