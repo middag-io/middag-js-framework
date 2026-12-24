@@ -26,12 +26,42 @@ const USAGE = `proof-hyperdrive <step> [--where local|cloud]
 
 Everything it is given comes from the environment, and nothing has a value by default.`;
 
+/**
+ * What two runs of `test` did not answer the same way.
+ *
+ * By name and by whether it held, and not by what it said: a case that says how many
+ * milliseconds something took says something else every time, and that is not a case
+ * answering differently.
+ */
+export function different(first, second) {
+  const where = new Map(second.map((one) => [one.name, one]));
+  const changed = [];
+  for (const one of first) {
+    const other = where.get(one.name);
+    if (other === undefined) {
+      changed.push(`${one.name} — the second run did not look at it`);
+      continue;
+    }
+    if (other.held !== one.held) {
+      changed.push(
+        `${one.name} — ${one.held ? "held" : "did not hold"}, then ${other.held ? "held" : "did not"}`,
+      );
+    }
+  }
+  for (const one of second) {
+    if (!first.some((before) => before.name === one.name)) {
+      changed.push(`${one.name} — only the second run looked at it`);
+    }
+  }
+  return changed;
+}
+
 /** The place a step runs in. `cloud` is not written yet: it waits for the account. */
 export function placeFor({ where, root, settings, ports, console }) {
   if (where === LOCAL) {
     return localPlace({
       root,
-      address: settings["PROOF_DATABASE_OWNER_URL"],
+      administrator: settings["PROOF_DATABASE_ADMIN_URL"],
       ports,
       console,
     });
@@ -100,6 +130,24 @@ export async function main(argv, console, environment, root, makePlace = placeFo
       if (done.verdict === "failed") {
         for (const line of done.why ?? []) guarded.err(line);
         left = 1;
+      }
+      // `middag-io/middag-js-framework#27`: each question starts from the same data, so
+      // that `test` can run twice. The second run is where that is found out — a case
+      // that leaves something behind answers differently the second time, and a run that
+      // only ever happened once would never say so.
+      if (left === 0 && step === "whole") {
+        const again = await test({
+          place,
+          console: { out: () => undefined, err: () => undefined },
+        });
+        const changed = different(done.seen, again.seen);
+        if (changed.length > 0) {
+          guarded.err("the second run of test did not see what the first one saw:");
+          for (const line of changed) guarded.err(`  ${line}`);
+          left = 1;
+        } else {
+          guarded.out(`test run twice: the same ${done.seen.length} answers both times`);
+        }
       }
     }
     if (step === "down" || step === "whole") {

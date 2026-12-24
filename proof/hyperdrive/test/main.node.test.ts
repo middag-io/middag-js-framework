@@ -5,7 +5,7 @@
  */
 import { expect, test } from "vitest";
 // @ts-expect-error -- the program is JavaScript and has no types of its own.
-import { main, placeFor } from "../program/main.mjs";
+import { different, main, placeFor } from "../program/main.mjs";
 
 type Said = { out: string[]; err: string[] };
 
@@ -23,7 +23,7 @@ function writing(): { console: { out(line: string): void; err(line: string): voi
 const whole = {
   PROOF_PREFIX: "proof27a",
   PROOF_KEY: "a-key-long-enough-to-be-one",
-  PROOF_DATABASE_OWNER_URL: "postgres://owner:a-password-of-a-database@a-host/a-database",
+  PROOF_DATABASE_ADMIN_URL: "postgres://owner:a-password-of-a-database@a-host/a-database",
   PROOF_PORT: "41234",
 };
 
@@ -92,7 +92,7 @@ test("what is missing is said by name, and nothing is run", async () => {
 
   expect(left).toBe(2);
   expect(said.err.join("\n")).toContain("PROOF_KEY");
-  expect(said.err.join("\n")).toContain("PROOF_DATABASE_OWNER_URL");
+  expect(said.err.join("\n")).toContain("PROOF_DATABASE_ADMIN_URL");
   expect(started).toBe(false);
 });
 
@@ -107,7 +107,7 @@ test("a run in the local runtime goes through the four steps and leaves with 0",
 
 test("a step that writes a credential fails the run, and the credential is not in the line", async () => {
   const { console, said } = writing();
-  const password = whole.PROOF_DATABASE_OWNER_URL;
+  const password = whole.PROOF_DATABASE_ADMIN_URL;
 
   const left = await main(
     ["whole"],
@@ -152,4 +152,71 @@ test("the cloud is not written yet, and says so instead of pretending", async ()
   expect(() =>
     placeFor({ where: "cloud", root: "/nowhere", settings: {}, ports: {}, console: {} }),
   ).toThrow(/not written yet/);
+});
+
+test("two runs of `test` that saw the same thing are the same run", () => {
+  const first = [
+    { name: "a case", held: true, says: "22 ms" },
+    { name: "another", held: false, says: "not answered here: no cache" },
+  ];
+  const second = [
+    { name: "a case", held: true, says: "25 ms" },
+    { name: "another", held: false, says: "not answered here: no cache" },
+  ];
+
+  // What it says may change — a time is said in milliseconds — and that is not a case
+  // answering differently.
+  expect(different(first, second)).toEqual([]);
+});
+
+test("a case that held once and not twice is what the second run is for", () => {
+  const changed = different(
+    [{ name: "a case", held: true, says: "it did" }],
+    [{ name: "a case", held: false, says: "it did not" }],
+  ) as string[];
+
+  expect(changed).toHaveLength(1);
+  expect(changed[0]).toContain("held, then did not");
+});
+
+test("a case that only one of the two runs looked at is a change as well", () => {
+  // A run that left something behind can also make the next one look at more, or less.
+  expect(different([{ name: "one", held: true, says: "" }], []) as string[]).toEqual([
+    "one — the second run did not look at it",
+  ]);
+  expect(different([], [{ name: "two", held: true, says: "" }]) as string[]).toEqual([
+    "two — only the second run looked at it",
+  ]);
+});
+
+test("`whole` runs the questions twice, and says so", async () => {
+  const { console, said } = writing();
+
+  expect(await main(["whole"], console, whole, "/nowhere", placeThat())).toBe(0);
+  expect(said.out.some((line) => line.includes("test run twice: the same"))).toBe(true);
+});
+
+test("a run whose answers move between the two tries fails, and names what moved", async () => {
+  // A case that leaves something behind is the defect this looks for: the tables did not
+  // start from the same data the second time.
+  const { console, said } = writing();
+  let asked = 0;
+
+  const left = await main(["whole"], console, whole, "/nowhere", () => ({
+    ...placeThat()(),
+    ask: (path: string) => {
+      if (path !== "/suites") return Promise.resolve({ status: 204 });
+      asked += 1;
+      return Promise.resolve({
+        status: 200,
+        body: { seen: [{ name: "a case", held: asked === 1, says: "it depends" }] },
+      });
+    },
+  }));
+
+  expect(left).toBe(1);
+  expect(said.err.join("\n")).toContain(
+    "the second run of test did not see what the first one saw",
+  );
+  expect(said.err.join("\n")).toContain("held, then did not");
 });

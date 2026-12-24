@@ -24,7 +24,7 @@ const whole: Record<string, string> = {
   PROOF_KEY: "a-key-nobody-may-see",
   PROOF_CLOUDFLARE_ACCOUNT: "an-account",
   PROOF_CLOUDFLARE_TOKEN: "a-token-nobody-may-see",
-  PROOF_DATABASE_OWNER_URL: "postgres://owner:a-password@a-host/a-database",
+  PROOF_DATABASE_ADMIN_URL: "postgres://owner:a-password@a-host/a-database",
 };
 
 test("nothing has a value by default, and what is missing is said by name", () => {
@@ -42,7 +42,7 @@ test("a run in the local runtime is not asked for an account of a provider", () 
   // is watching.
   const names = (neededFor("local") as Needed[]).map((one) => one.name);
 
-  expect(names).toContain("PROOF_DATABASE_OWNER_URL");
+  expect(names).toContain("PROOF_DATABASE_ADMIN_URL");
   expect(names).not.toContain("PROOF_CLOUDFLARE_TOKEN");
   expect(names).not.toContain("PROOF_CLOUDFLARE_ACCOUNT");
   expect(settingsFrom(whole, "local").missing).toEqual([]);
@@ -85,7 +85,7 @@ test("a line that carries a credential is written with the mark, and leaves a fi
     bytesOf(values),
   ) as { out(line: string): void; err(line: string): void; findings: string[] };
 
-  console.out(`connected to ${whole["PROOF_DATABASE_OWNER_URL"]}`);
+  console.out(`connected to ${whole["PROOF_DATABASE_ADMIN_URL"]}`);
   console.err(`the token ${whole["PROOF_CLOUDFLARE_TOKEN"]} was refused`);
 
   expect(lines).toEqual([`connected to ${HIDDEN}`, `! the token ${HIDDEN} was refused`]);
@@ -124,7 +124,7 @@ test("the bytes of a run are the credentials and nothing else", () => {
   const { values } = settingsFrom(whole) as Settings;
 
   expect(bytesOf(values).sort()).toEqual(
-    [whole["PROOF_CLOUDFLARE_TOKEN"], whole["PROOF_DATABASE_OWNER_URL"], whole["PROOF_KEY"]].sort(),
+    [whole["PROOF_CLOUDFLARE_TOKEN"], whole["PROOF_DATABASE_ADMIN_URL"], whole["PROOF_KEY"]].sort(),
   );
   // The account is in the report on purpose, so it may not be in this list.
   expect(bytesOf(values)).not.toContain("an-account");

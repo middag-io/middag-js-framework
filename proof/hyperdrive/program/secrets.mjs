@@ -56,8 +56,10 @@ export const NEEDED = [
     where: "both",
   },
   {
-    name: "PROOF_DATABASE_OWNER_URL",
-    says: "the address of a database that already exists, with an administrator of it",
+    name: "PROOF_DATABASE_ADMIN_URL",
+    says:
+      "the address of a server of Postgres where this run may make a database, as somebody " +
+      "who may make one and make users",
     secret: true,
     where: "both",
   },
