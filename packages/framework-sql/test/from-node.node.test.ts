@@ -15,7 +15,8 @@ import { closePools, openPostgres } from "../src/postgres.js";
 import { inWorker, LONGEST_MS } from "../src/worker.js";
 import { verdictOn, whyItFailed } from "./support/needs.js";
 import { DATABASE } from "./support/where.js";
-import { asOneUser } from "./support/users.js";
+import { credentials, servedDatabase } from "./support/served.js";
+import { everyCustomer } from "./support/anybody.js";
 
 const verdict = verdictOn(DATABASE !== undefined, process.env["CI"] === "true");
 
@@ -33,43 +34,63 @@ interface Tables {
   note_of_node: { id: string; text: string };
 }
 
-const address = DATABASE ?? "postgres://nobody@127.0.0.1:1/none";
+/**
+ * A table of no customer, and said to be one.
+ *
+ * `note_of_node` carries no `customer_ref`: what these cases are about is the runtime,
+ * the pool and the limit of time, and a customer in each of them would be noise. So it is
+ * shared the way a project shares reference data, the write it needs is granted where a
+ * reader of the migration can see it, and the store is told the table has no customer —
+ * which the start now reads, and refuses a table that has the column anyway.
+ */
+const NOTE_OF_NODE = {
+  "0001_note_of_node.sql":
+    "create table note_of_node (id text primary key, text text not null);\n" +
+    "select framework_share('note_of_node');\n" +
+    "do $$ begin execute format('grant insert, update, delete on note_of_node to %I', " +
+    "framework_user('app')); execute format('grant insert, update, delete on note_of_node " +
+    "to %I', framework_user('across')); end $$;\n",
+};
+
+let served: Awaited<ReturnType<typeof servedDatabase>>;
+
+function opened(timeoutMs: number, runtime: "node" | "worker"): Promise<unknown> {
+  return openPostgres<Tables>({
+    ...credentials(served),
+    timeoutMs,
+    runtime,
+    withoutCustomer: ["note_of_node"],
+  });
+}
 
 describe.skipIf(verdict !== "run")("from Node.js", () => {
   let pool: Pool;
 
   beforeAll(async () => {
-    pool = new Pool({ connectionString: address });
-    await pool.query("drop table if exists note_of_node");
-    await pool.query("create table note_of_node (id text primary key, text text not null)");
+    served = await servedDatabase(NOTE_OF_NODE);
+    pool = new Pool({ connectionString: served.admin });
+    pool.on("error", () => undefined);
   });
 
   afterAll(async () => {
-    await pool.query("drop table if exists note_of_node");
     await pool.end();
     await closePools();
+    await served.drop();
   });
 
   test("a limit a Worker may not give is taken here", async () => {
-    const store = await openPostgres<Tables>({
-      ...asOneUser(address),
-      timeoutMs: LONGEST_MS + 10_000,
-      runtime: "node",
-    });
-    expect(
-      await store.database.run(store.database.query.selectFrom("note_of_node").select("id")),
-    ).toEqual([]);
+    const store = (await opened(LONGEST_MS + 10_000, "node")) as Awaited<
+      ReturnType<typeof openPostgres<Tables>>
+    >;
+    const database = everyCustomer(store);
+    expect(await database.run(database.query.selectFrom("note_of_node").select("id"))).toEqual([]);
   });
 
   test("a context here is given the pool, so two of its queries do not wait", async () => {
     // The mirror of the Worker: there, one context is one connection and the second
     // query waits. Here `inContext` hands back the pool, and two queries of the same
     // context run at the same time — which is why the mistake below ends differently.
-    const store = await openPostgres<Tables>({
-      ...asOneUser(address),
-      timeoutMs: 4000,
-      runtime: "node",
-    });
+    const store = (await opened(4000, "node")) as Awaited<ReturnType<typeof openPostgres<Tables>>>;
     const context = createContext({ requestId: "two", origin: "api", log: memoryLogger() });
     const database = store.inContext(context);
 
@@ -88,11 +109,7 @@ describe.skipIf(verdict !== "run")("from Node.js", () => {
     // The option is what the tests of the other runtime force, so it has to do
     // something: a store that measured the runtime and ignored what it was told would
     // make every Worker test of this package a test of Node.js.
-    const refused = await openPostgres<Tables>({
-      ...asOneUser(address),
-      timeoutMs: LONGEST_MS + 1,
-      runtime: "worker",
-    }).then(
+    const refused = await opened(LONGEST_MS + 1, "worker").then(
       () => "it opened",
       (error: unknown) => (isAppError(error) ? error.code : String(error)),
     );
@@ -100,12 +117,11 @@ describe.skipIf(verdict !== "run")("from Node.js", () => {
   });
 
   test("the client of the outside, used inside a transaction, writes outside it", async () => {
-    const store = await openPostgres<Tables>({
-      ...asOneUser(address),
-      timeoutMs: 4000,
-      runtime: "node",
-    });
-    const database = store.database;
+    const store = (await opened(4000, "node")) as Awaited<ReturnType<typeof openPostgres<Tables>>>;
+    // The database of every customer, because this table has none: what is being written
+    // down here is where the row of the mistake ends up, and the user that may write it
+    // is beside the point.
+    const database = everyCustomer(store);
 
     const outcome = await database
       .transaction(async (tx) => {

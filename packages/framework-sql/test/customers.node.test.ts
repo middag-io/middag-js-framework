@@ -16,7 +16,7 @@ import type { FilterNeeds, FilterTables, MemoRow } from "../src/testing.js";
 import type { Database, Store } from "../src/client.js";
 import { verdictOn, whyItFailed } from "./support/needs.js";
 import { DATABASE } from "./support/where.js";
-import { asOneUser } from "./support/users.js";
+import { credentials, servedDatabase } from "./support/served.js";
 
 const verdict = verdictOn(DATABASE !== undefined, process.env["CI"] === "true");
 
@@ -26,8 +26,38 @@ test("in CI there is a database to run against", () => {
   );
 });
 
-const address = DATABASE ?? "postgres://nobody@127.0.0.1:1/none";
-const owner = new Pool({ connectionString: address });
+/**
+ * A database of its own, in the shape a project is told to build one: an owner that runs
+ * the migrations, three ordinary users that do not, and the tables protected by
+ * `framework_protect`.
+ *
+ * It ran on the shared database, as the administrator of the server, until the start read
+ * the database. A superuser ignores every policy, so what that measured was the filter
+ * alone — which is this suite's subject, but the second barrier was then nowhere in the
+ * run and a table with no policy would have passed as readily.
+ */
+const served =
+  verdictOn(DATABASE !== undefined, process.env["CI"] === "true") === "run"
+    ? await servedDatabase({
+        "0001_memos.sql":
+          "create table memo (id text primary key, customer_ref text not null, text text not null);\n" +
+          "create table memo_tag (id text primary key, customer_ref text not null, memo_id text not null);\n" +
+          "create table catalogue (id text primary key, name text not null);\n" +
+          "select framework_protect('memo');\n" +
+          "select framework_protect('memo_tag');\n" +
+          "select framework_share('catalogue');\n" +
+          // `framework_share` gives reading and nothing else, on purpose: a service that
+          // writes a table of no customer says so itself, with a grant a reader of the
+          // migration can see. This suite writes to it, so this migration says it.
+          "do $$ begin execute format('grant insert, update, delete on catalogue to %I', " +
+          "framework_user('app')); end $$;\n",
+      })
+    : undefined;
+
+const owner = new Pool({
+  connectionString: served?.admin ?? "postgres://nobody@127.0.0.1:1/none",
+});
+owner.on("error", () => undefined);
 const lines = new WeakMap<Context, readonly Record<string, unknown>[]>();
 
 const needs: FilterNeeds = {
@@ -35,7 +65,7 @@ const needs: FilterNeeds = {
   transactions: true,
   store(): Promise<Store<FilterTables, Database<FilterTables>>> {
     return openPostgres<FilterTables>({
-      ...asOneUser(address),
+      ...credentials(served as NonNullable<typeof served>),
       timeoutMs: 5_000,
       withoutCustomer: WITHOUT_CUSTOMER,
     });
@@ -74,19 +104,6 @@ const needs: FilterNeeds = {
   },
 };
 
-if (verdict === "run") {
-  await owner.query("drop table if exists memo_tag");
-  await owner.query("drop table if exists memo");
-  await owner.query("drop table if exists catalogue");
-  await owner.query(
-    "create table memo (id text primary key, customer_ref text not null, text text not null)",
-  );
-  await owner.query(
-    "create table memo_tag (id text primary key, customer_ref text not null, memo_id text not null)",
-  );
-  await owner.query("create table catalogue (id text primary key, name text not null)");
-}
-
 const seen = verdict === "run" ? await theFilterByCustomer(needs) : [];
 
 describe.skipIf(verdict !== "run")("the filter by customer", () => {
@@ -97,6 +114,7 @@ describe.skipIf(verdict !== "run")("the filter by customer", () => {
   afterAll(async () => {
     await owner.end();
     await closePools();
+    await served?.drop();
   });
 
   test("the suite looked at everything it has, and not at a part of it", () => {

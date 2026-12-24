@@ -15,7 +15,7 @@ import { migrate } from "../src/program/runner.js";
 import { closePools, openPostgres } from "../src/postgres.js";
 import { ask, folderOf, freshDatabase } from "./support/postgres.js";
 import { addressOf, verdictOn, whyItFailed } from "./support/needs.js";
-import { asOneUser } from "./support/users.js";
+import { secret } from "@middag-io/framework";
 
 const SLOW = 60_000;
 vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
@@ -77,8 +77,13 @@ async function given(): Promise<string> {
 
 /** A store of that database, and a context bound to one customer or to none. */
 async function storeFor(url: string, customerRef: string | null) {
+  // `same_user`, which is what this database was migrated as. Said and not implied: three
+  // credentials at one address is `users_apart` with one user behind it, and the start
+  // says so by name — which is the shape middag-io/middag-js-framework#18 asks it to
+  // catch, and the shape this file had.
   const store = await openPostgres<Tables>({
-    ...asOneUser(url),
+    app: secret(url),
+    framework: "same_user",
     timeoutMs: 5_000,
     runtime: "node",
   });

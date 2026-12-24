@@ -19,6 +19,7 @@ import { readMigrations } from "../src/program/migrations.js";
 import { migrate } from "../src/program/runner.js";
 import { ask, folderOf, freshDatabase } from "./support/postgres.js";
 import { addressOf, verdictOn, whyItFailed } from "./support/needs.js";
+import { servedDatabase } from "./support/served.js";
 
 const SLOW = 60_000;
 vi.setConfig({ testTimeout: SLOW, hookTimeout: SLOW });
@@ -192,5 +193,171 @@ describe.skipIf(verdict !== "run")("what stops the start", () => {
     // The address carries a password, and this message is read in a log.
     expect(error.message).not.toContain("postgres://");
     expect(error.message).not.toContain("test@");
+  });
+});
+
+/**
+ * The same questions with the users really apart, which is the mode a project is told to
+ * run in and the only one where there is a second user to ask anything of.
+ */
+async function wouldSayApart(
+  served: Awaited<ReturnType<typeof servedDatabase>>,
+  frameworkAt: string = served.framework,
+) {
+  const app = new pg.Client({ connectionString: served.app });
+  const framework = new pg.Client({ connectionString: frameworkAt });
+  await app.connect();
+  await framework.connect();
+  try {
+    const asksOn =
+      (client: pg.Client) =>
+      async <Row>(sql: string): Promise<readonly Row[]> =>
+        (await client.query(sql)).rows as readonly Row[];
+    const ofTheApp = asksOn(app);
+    const ofTheFramework = asksOn(framework);
+    const read = await whatTheStartReads([ofTheApp, ofTheFramework], ofTheApp, ofTheFramework);
+    return whatStopsTheStart(read, "users_apart", { withoutCustomer: [], definerFunctions: [] });
+  } finally {
+    await app.end();
+    await framework.end();
+  }
+}
+
+const THE_INVOICE = {
+  "0001_invoice.sql":
+    "create table invoice (customer_ref text not null, id text not null,\n" +
+    "  primary key (customer_ref, id));\nselect framework_protect('invoice');\n",
+};
+
+describe.skipIf(verdict !== "run")("the users apart, and what makes them not apart", () => {
+  test("the users really apart over a database the framework made are stopped by nothing", async () => {
+    // The calibration again, and in the other mode: a reader that refused everything
+    // would pass each of the three below without ever being right.
+    const served = await servedDatabase(THE_INVOICE);
+    dropped.push(served.drop);
+    expect(await wouldSayApart(served)).toEqual([]);
+  });
+
+  test("one credential written twice is one barrier, and the start says so", async () => {
+    // Not a thing either user's attributes can show: both are perfectly ordinary, and
+    // what is wrong is that there is one of them. A store given the same address twice
+    // answers `users_apart` in its health and has nothing of the kind.
+    const served = await servedDatabase(THE_INVOICE);
+    dropped.push(served.drop);
+
+    const found = await wouldSayApart(served, served.app);
+
+    expect(found.every((one) => one.code === "database_user_unsafe")).toBe(true);
+    expect(found.map((one) => one.says).join("\n")).toContain(
+      "one credential written twice is one barrier, not two",
+    );
+    // And the other half of the same mistake, said in the same answer: that second user
+    // reaches `invoice`, because it is the first one.
+    expect(found.map((one) => one.says).join("\n")).toContain(
+      "reaches public.invoice, which is a table of the project",
+    );
+  });
+
+  test("the user of the framework's own tables may not reach a table of the project", async () => {
+    // That user is read before anybody knows the customer of the request — which is the
+    // whole of what it is for — so a table of the project within its reach is every
+    // customer's rows behind no filter and no policy.
+    const served = await servedDatabase(THE_INVOICE);
+    dropped.push(served.drop);
+    await ask(served.admin, `grant select on invoice to ${served.users.framework}`);
+
+    const found = await wouldSayApart(served);
+
+    expect(found.map((one) => one.code)).toEqual(["database_user_unsafe"]);
+    expect(found[0]?.about).toBe(served.users.framework);
+    expect(found[0]?.says).toContain("reaches public.invoice, which is a table of the project");
+  });
+
+  test("a policy that opens a table whole, made for the user of the routes, is a stranger", async () => {
+    // `framework_across` opens a table for the one credential a query over every customer
+    // is held behind. Pointed at the user of the routes it is the barrier gone, and the
+    // name is exactly what would make a check that read names wave it past.
+    const served = await servedDatabase(THE_INVOICE);
+    dropped.push(served.drop);
+    await ask(served.admin, `alter policy framework_across on invoice to ${served.users.app}`);
+
+    const found = await wouldSayApart(served);
+
+    expect(found.map((one) => one.code)).toContain("policy_unknown");
+    expect(found.map((one) => one.about)).toContain("public.invoice.framework_across");
+  });
+
+  /**
+   * The same two names reached through a role the user belongs to, which is the only way
+   * to ask what they say without the name of the user settling it first.
+   *
+   * A membership is how a provider hands out reach without anybody writing the user's
+   * name anywhere, so it is the shape worth asking about.
+   */
+  async function throughARole(using: string, check: string | null) {
+    const served = await servedDatabase(THE_INVOICE);
+    dropped.push(served.drop);
+    const group = `start_group_${process.pid}`;
+    await ask(served.admin, `create role ${group} nologin`).catch(() => undefined);
+    dropped.push(async () => {
+      await ask(address as string, `drop role if exists ${group}`).catch(() => undefined);
+    });
+    await ask(served.admin, `grant ${group} to ${served.users.app}`);
+    await ask(
+      served.admin,
+      `create policy framework_all on invoice to ${group} using (${using})` +
+        (check === null ? "" : ` with check (${check})`),
+    );
+    return wouldSayApart(served);
+  }
+
+  test("one of those names over an expression that is not ours is a stranger too", async () => {
+    // Read by what it says and never by its name alone, which is how `framework_one_user`
+    // is read beside it: a policy of ours whose expression somebody changed is a stranger
+    // wearing our name, and that is worse than a stranger.
+    const found = await throughARole("id <> ''", "id <> ''");
+
+    expect(found.map((one) => one.code)).toContain("policy_unknown");
+    expect(found.map((one) => one.about)).toContain("public.invoice.framework_all");
+  });
+
+  test("and one with no `with check` reads with a rule and writes without one", async () => {
+    // The half that is easy to miss: the rows it shows are the ones the rule allows, and
+    // an insert of a row the rule would never show goes in all the same.
+    const found = await throughARole("true", null);
+
+    expect(found.map((one) => one.code)).toContain("policy_unknown");
+    expect(found.map((one) => one.about)).toContain("public.invoice.framework_all");
+  });
+
+  test("the same name, said whole, and reached by a role, is no finding", async () => {
+    // The calibration of the three above. Without it, a check that called every policy of
+    // those two names a stranger would pass each of them and refuse every database the
+    // framework itself makes.
+    expect(await throughARole("true", "true")).toEqual([]);
+  });
+
+  test("asked about users apart without the second user's reading, it says nothing of it", async () => {
+    // What a caller gets when it reads as one user and asks about two: the questions
+    // about the second user are not asked, so they are not answered either. Said as
+    // nothing found and never as nothing wrong — the two read alike in a summary and are
+    // not the same at all, which is why the start itself always asks both.
+    const served = await servedDatabase(THE_INVOICE);
+    dropped.push(served.drop);
+    await ask(served.admin, `grant select on invoice to ${served.users.framework}`);
+
+    const client = new pg.Client({ connectionString: served.app });
+    await client.connect();
+    try {
+      const asks = async <Row>(sql: string): Promise<readonly Row[]> =>
+        (await client.query(sql)).rows as readonly Row[];
+      const read = await whatTheStartReads([asks], asks);
+      expect(read.frameworkUser).toBeUndefined();
+      expect(
+        whatStopsTheStart(read, "users_apart", { withoutCustomer: [], definerFunctions: [] }),
+      ).toEqual([]);
+    } finally {
+      await client.end();
+    }
   });
 });

@@ -31,7 +31,7 @@ import { verdictOn, whyItFailed } from "./support/needs.js";
 import type { Fault } from "./support/proxy.js";
 import type { Finding } from "./support/session.js";
 import type { Sent } from "./support/wire.js";
-import { asOneUser } from "./support/users.js";
+import { theThreeUsers } from "./support/users.js";
 
 const said = env as unknown as {
   HAS_DATABASE?: boolean;
@@ -39,6 +39,8 @@ const said = env as unknown as {
   CONTROL: string;
   DB: { connectionString: string };
   DB_STRAIGHT: { connectionString: string };
+  DB_FRAMEWORK: { connectionString: string };
+  DB_ACROSS: { connectionString: string };
 };
 const bindings = said as unknown as Record<string, { connectionString: string }>;
 
@@ -125,11 +127,15 @@ async function onTheSide<T>(work: (client: Client) => Promise<T>): Promise<T> {
 }
 
 describe.skipIf(verdict !== "run")("from a Worker, through Hyperdrive", () => {
+  // The table is made by `global-setup.ts`, with the framework applied and the grants of
+  // #18 given: a `create table` here would hand the store a table with no policy and no
+  // grant, and the start would refuse the database before a single case ran.
   beforeAll(async () => {
-    await onTheSide(async (client) => {
-      await client.query("drop table if exists note_of_worker");
-      await client.query("create table note_of_worker (id text primary key, text text not null)");
-    });
+    // One request, so that the store of the Worker is made and the check at the start has
+    // run before any case counts anything. The start reads the catalogue as each user, on
+    // one connection each, and those are connections of the store like any other: counted
+    // inside a case they would be a number nobody could read.
+    await ask("/health");
   });
 
   beforeEach(async () => {
@@ -227,10 +233,26 @@ describe.skipIf(verdict !== "run")("from a Worker, through Hyperdrive", () => {
     const { memoryLogger } = await import("@middag-io/framework/testing");
 
     const store = await openPostgres<{ note_of_worker: { id: string; text: string } }>({
-      ...asOneUser(said.DB.connectionString),
+      ...theThreeUsers({
+        app: said.DB.connectionString,
+        framework: said.DB_FRAMEWORK.connectionString,
+        across: said.DB_ACROSS.connectionString,
+      }),
       timeoutMs: 2000,
       runtime: "worker",
+      withoutCustomer: ["note_of_worker"],
     });
+    // The store is open, which means the check at the start has read the catalogue as
+    // each of its users, on a connection each. Those are counted like any other, and what
+    // this case is about is the one the context opens.
+    //
+    // **Waited for, and then forgotten.** `openPostgres` has answered, which says the
+    // reading is done and not that the two connections are shut: forgetting while one is
+    // still closing leaves its close to land on the count of this case, as a connection
+    // that closed without ever opening.
+    expect(await settled(2)).toEqual({ opened: 2, closed: 2 });
+    await forget();
+
     const context = createContext({ requestId: "straight", origin: "api", log: memoryLogger() });
     const database = store.inContext(context);
     const rows = await database.run(

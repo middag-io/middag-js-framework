@@ -15,15 +15,41 @@ import type { Context } from "@middag-io/framework";
 import { memoryLogger } from "@middag-io/framework/testing";
 import { openPostgres } from "../../src/postgres.js";
 import type { PostgresStore } from "../../src/postgres.js";
-import { asOneUser } from "../support/users.js";
+import { theThreeUsers } from "../support/users.js";
 
 interface Tables {
   note_of_worker: { id: string; text: string };
+  // A table of the framework, which is what the store's own database is for: it lends the
+  // credential `framework`, and that user is denied in the tables of the project.
+  framework_customer_access: {
+    actor_type: string;
+    actor_id: string;
+    customer_ref: string;
+    until: Date | null;
+  };
 }
 
 interface Bindings {
   readonly DB: { readonly connectionString: string };
   readonly DB_STRAIGHT: { readonly connectionString: string };
+  readonly DB_FRAMEWORK: { readonly connectionString: string };
+  readonly DB_ACROSS: { readonly connectionString: string };
+}
+
+/**
+ * The three users of middag-io/middag-js-framework#18, as a Worker is given them: three
+ * Hyperdrive bindings, which is what three credentials look like on this runtime.
+ *
+ * `note_of_worker` belongs to no customer and the store is told so. Without that the start
+ * refuses this database — correctly: a table with a `customer_ref` and no policy is what
+ * it is there to stop, and one with neither is a table it has to be told about.
+ */
+function usersOf(env: Bindings): ReturnType<typeof theThreeUsers> {
+  return theThreeUsers({
+    app: env.DB.connectionString,
+    framework: env.DB_FRAMEWORK.connectionString,
+    across: env.DB_ACROSS.connectionString,
+  });
 }
 
 const stores = new Map<number, PostgresStore<Tables>>();
@@ -40,9 +66,10 @@ async function storeOf(env: Bindings, timeoutMs: number): Promise<PostgresStore<
   if (already !== undefined) return already;
   made += 1;
   const store = await openPostgres<Tables>({
-    ...asOneUser(env.DB.connectionString),
+    ...usersOf(env),
     timeoutMs,
     runtime: "worker",
+    withoutCustomer: ["note_of_worker"],
   });
   stores.set(timeoutMs, store);
   return store;
@@ -72,9 +99,10 @@ export default {
     if (asked.pathname === "/too-long") {
       try {
         await openPostgres<Tables>({
-          ...asOneUser(env.DB.connectionString),
+          ...usersOf(env),
           timeoutMs,
           runtime: "worker",
+          withoutCustomer: ["note_of_worker"],
         });
         return said({ opened: true });
       } catch (error) {
@@ -86,9 +114,14 @@ export default {
 
     // No context at all: this is `may()` and the check at the start. It opens a
     // connection of its own and closes it before it answers.
+    //
+    // A table of the framework, because that is what this database is: the store lends
+    // the credential `framework` here, and asking it for a table of the project would be
+    // refused — by Postgres, and before that by the start, which reads what that user can
+    // reach and stops a service whose second user has the run of the place.
     if (asked.pathname === "/no-context") {
       const rows = await of.database.run(
-        of.database.query.selectFrom("note_of_worker").select("id").limit(1),
+        of.database.query.selectFrom("framework_customer_access").select("customer_ref").limit(1),
       );
       return said({ rows: rows.length, stores: made });
     }

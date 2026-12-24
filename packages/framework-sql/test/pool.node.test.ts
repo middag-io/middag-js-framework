@@ -127,7 +127,7 @@ describe.skipIf(verdict !== "run" || !docker)("the address of the runner", () =>
         waitSeconds: 10,
         plan: false,
       });
-      expect(report.applied).toHaveLength(8);
+      expect(report.applied).toHaveLength(9);
       expect(await tablesOf(url)).toContain("customer");
     },
     SLOW,

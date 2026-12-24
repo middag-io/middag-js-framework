@@ -201,6 +201,9 @@ describe.skipIf(verdict !== "run")("what app may do with a table of the framewor
     // `framework_one_user` is the policy of middag-io/middag-js-framework#18 that lets the
     // role which runs the migrations through. It is made once as well.
     expect(policies.map((one) => one.polname)).toEqual([
+      // `framework_across` is the one of middag-io/middag-js-framework#18 that makes
+      // `customers.across()` answer at all. Made once, like the rest.
+      "framework_across",
       "framework_all",
       "framework_app",
       "framework_one_user",

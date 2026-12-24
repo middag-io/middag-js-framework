@@ -53,6 +53,33 @@ export const THE_POLICY =
 export const THE_POLICY_NAME = "framework_customer";
 
 /**
+ * The same policy under another name, on a table of the framework.
+ *
+ * `framework_protect` writes `framework_customer` on a table of the project, and
+ * `framework_internal` writes `framework_app` on a table of the framework: the expression
+ * is the same, word for word, and the second is named apart because that table carries
+ * two more policies beside it, for `framework` and for the owner.
+ *
+ * It is read here like the first and not taken on its name: a check that knew only
+ * `framework_customer` called the framework's own policy a stranger the first time a table
+ * of the framework was protected at all, which is exactly what this release fixed.
+ */
+export const THE_APP_POLICY_NAME = "framework_app";
+
+/** Both names the customer policy goes by, which are one rule. */
+const THE_CUSTOMER_POLICIES = [THE_POLICY_NAME, THE_APP_POLICY_NAME];
+
+/**
+ * The two policies of the framework that open a table whole, each for one user.
+ *
+ * `framework_all` is for the user of the framework's own tables, which has to answer which
+ * customers there are before anybody knows which one this is. `framework_across` is for
+ * the credential of `customers.across()`, which exists so that a query over every customer
+ * is a thing somebody holds a separate key for.
+ */
+const THE_OPEN_POLICIES = ["framework_all", "framework_across"];
+
+/**
  * The other policy of the framework: the one that lets a migration through.
  *
  * `force row level security` holds for the owner, and the owner is who runs the
@@ -98,6 +125,16 @@ export interface Policy {
   readonly permissive: boolean;
   /** It applies to this user, by name or by `public` or through a role it belongs to. */
   readonly forTheUser: boolean;
+  /**
+   * It names **this** user, or everybody, and not a role it happens to belong to.
+   *
+   * The two policies that read every customer — `framework_all` for the user of the
+   * framework's own tables, and `framework_across` for `customers.across()` — are made
+   * for a user that is meant to read every customer, and are nothing of the kind when
+   * they are made for the user of the routes. That is the only thing that tells the two
+   * apart, so it is read and not assumed.
+   */
+  readonly forThisUserByName: boolean;
   readonly using: string | undefined | null;
   readonly check: string | undefined | null;
   readonly ofAnExtension: boolean;
@@ -173,6 +210,10 @@ export const THE_POLICIES = `
             select 1 from pg_roles r
             where r.oid = any(p.polroles) and pg_has_role(current_user, r.oid, 'USAGE')
          )) as "forTheUser",
+         (p.polroles = '{0}'::oid[] or exists (
+            select 1 from pg_roles r
+            where r.oid = any(p.polroles) and r.rolname = current_user
+         )) as "forThisUserByName",
          pg_get_expr(p.polqual, p.polrelid) as "using",
          pg_get_expr(p.polwithcheck, p.polrelid) as "check",
          exists (
@@ -282,7 +323,14 @@ export function whatIsUnprotected(
     (one) =>
       !one.ofAnExtension && one.readable && !OURS_WITHOUT_CUSTOMER.includes(bareName(one.name)),
   );
-  const without = new Set(accepted.withoutCustomer);
+  // A name with no schema is read as `public`, which is what the same list means where
+  // the filter reads it: `customers.for()` is given Kysely's names, and Kysely says
+  // `note`. Compared as it was written, a project that named `note` in both places was
+  // exempted by the filter and refused by the start, for a table it had already said it
+  // knew about.
+  const without = new Set(
+    accepted.withoutCustomer.map((said) => (said.includes(".") ? said : `public.${said}`)),
+  );
   const tables = mine.filter((one) => one.kind === "table" || one.kind === "partitioned");
 
   const open = tables
@@ -347,10 +395,33 @@ export function whatIsUnprotected(
  */
 export function whatPolicyIsUnknown(policies: readonly Policy[]): readonly Finding[] {
   const mine = policies.filter((one) => !one.ofAnExtension && one.forTheUser && one.permissive);
-  const ofTheFramework = [THE_POLICY_NAME, THE_MIGRATION_POLICY_NAME];
+  const ofTheFramework = [
+    ...THE_CUSTOMER_POLICIES,
+    THE_MIGRATION_POLICY_NAME,
+    ...THE_OPEN_POLICIES,
+  ];
   const strangers = mine
     .filter((one) => !ofTheFramework.includes(one.policyName))
     .map((one) => one.name);
+
+  // The two that say `true`, read the way they are meant and not by their names.
+  //
+  // `framework_all` and `framework_across` open a table whole, for the one user that is
+  // supposed to read it whole. Made for **this** user they are the barrier gone, and the
+  // start reads the catalogue as the user of the routes: so a policy of either name that
+  // reaches this user by its own name is a stranger, and so is one of those names whose
+  // expression is not `true` at all — a name of ours over somebody else's rule.
+  const open = mine.filter((one) => THE_OPEN_POLICIES.includes(one.policyName));
+  strangers.push(
+    ...open
+      .filter(
+        (one) =>
+          one.forThisUserByName ||
+          expressionOf(one.using) !== "true" ||
+          expressionOf(one.check) !== "true",
+      )
+      .map((one) => one.name),
+  );
   // The one that lets a migration through is read like the other: by what it says, and
   // never by its name alone. A policy of ours whose expression somebody changed is a
   // stranger wearing our name, which is worse than a stranger.
@@ -361,7 +432,7 @@ export function whatPolicyIsUnknown(policies: readonly Policy[]): readonly Findi
         !(expressionOf(one.using) ?? "").includes(THE_MIGRATION_POLICY),
     )
     .map((one) => one.name);
-  const ours = mine.filter((one) => one.policyName === THE_POLICY_NAME);
+  const ours = mine.filter((one) => THE_CUSTOMER_POLICIES.includes(one.policyName));
   strangers.push(...migrationChanged);
 
   const changed = ours

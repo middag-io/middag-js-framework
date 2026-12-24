@@ -54,6 +54,7 @@
     "database_unavailable",
     "database_user_unsafe",
     "database_users_changed",
+    "database_users_missing",
     "dir_missing",
     "environment_mismatch",
     "environment_missing",

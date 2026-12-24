@@ -9,6 +9,8 @@
  */
 import { Kysely, PostgresAdapter, PostgresIntrospector, PostgresQueryCompiler } from "kysely";
 import type { Compilable, CompiledQuery, Driver, InferResult } from "kysely";
+import { refuseTheStart, whatStopsTheStart, whatTheStartReads } from "./start.js";
+import type { Ask, StartFinding } from "./start.js";
 import { Pool } from "pg";
 import type { PoolClient } from "pg";
 import type { Context } from "@middag-io/framework";
@@ -404,9 +406,22 @@ function isCompilable(step: Compilable<unknown> | Statement): step is Compilable
 /** What `openPostgres` answers, until middag-io/middag-js-framework#18 gives it its shape. */
 export interface PostgresStore<Tables> extends Store<Tables, PostgresDatabase<Tables>> {
   /**
-   * For a call that has no context: `may()`, and the check at the start. In a Worker it
-   * opens a connection of its own and closes it before it answers, because there is no
-   * context to hang one on and nothing else would ever close it.
+   * For a call that has no context, which is the tables of the framework: `may()` of
+   * middag-io/middag-js-framework#19, and the check at the start.
+   *
+   * **It lends the credential `framework` and not `app`**, because that is the whole
+   * reason the second user exists: `framework_customer_access` has to be read before
+   * anybody knows which customer this request is of, and a user held to a customer cannot
+   * answer which customers there are. Lent as `app`, which is how this was written first,
+   * `may()` asked the access table with no customer set, the policy compared `customer_ref`
+   * against the empty string, and the answer was that this person may use nothing — a
+   * refusal that reads exactly like a right one.
+   *
+   * A table of the project is refused here, and that is `users_apart` working: a query of
+   * a customer's rows goes through `customers.for(context)`.
+   *
+   * In a Worker it opens a connection of its own and closes it before it answers, because
+   * there is no context to hang one on and nothing else would ever close it.
    */
   readonly database: PostgresDatabase<Tables>;
   /**
@@ -484,8 +499,56 @@ export async function openPostgres<Tables>(
   };
 
   const asApp = lending(appAddress);
+  const frameworkAddress = sameUser ? undefined : (options.framework as Secret).reveal();
+  const asFramework = frameworkAddress === undefined ? undefined : lending(frameworkAddress);
   const asAcross = acrossAddress === undefined ? undefined : lending(acrossAddress);
-  const alone = asApp.alone;
+  // The credential the store lends where there is no context: `framework`, and `app` only
+  // where there is no second user to lend. See `PostgresStore.database`.
+  const alone = (asFramework ?? asApp).alone;
+
+  /**
+   * Everything the start asks of the database, asked **once**, before anything is served.
+   *
+   * It was written, tested and covered whole before anything called it, and a store opened
+   * fine over a database with no policies at all — the promise of
+   * `middag-io/middag-js-framework#17` that a table with no second barrier stops the
+   * service was not true of a service. A guard that nothing calls is the shape every other
+   * defect of this release has taken, and it is the one that cost the most to find,
+   * because every test of it passed.
+   *
+   * Each user is asked about itself, over its own connection: what a role may do is a
+   * question only that role can answer about itself without guessing. The catalogue is
+   * read as the user of the service, because what matters is what **it** can reach.
+   *
+   * All of it on **one** connection for each user, and not one for each question.
+   *
+   * On a Worker a call with no context opens a connection of its own and closes it before
+   * it answers, which is right for a call and wrong six times over for a start: measured
+   * through the proxy, reading the catalogue a question at a time opened six connections
+   * before the first request was served, and Hyperdrive gives a Worker a budget of them.
+   * One transaction, every question inside it, and the answers are of one moment besides.
+   */
+  const readingWith = async <T>(lends: Lends, work: (ask: Ask) => Promise<T>): Promise<T> =>
+    inOneTransaction(lends, options, async (send) =>
+      work(
+        async <Row>(sql: string): Promise<readonly Row[]> =>
+          (await send({ sql, parameters: [] } as unknown as CompiledQuery<unknown>))
+            .rows as readonly Row[],
+      ),
+    );
+
+  const read = await readingWith(asApp.alone, async (ofTheApp) =>
+    asFramework === undefined
+      ? whatTheStartReads([ofTheApp], ofTheApp)
+      : readingWith(asFramework.alone, async (ofTheFramework) =>
+          whatTheStartReads([ofTheApp, ofTheFramework], ofTheApp, ofTheFramework),
+        ),
+  );
+  const stops = whatStopsTheStart(read, sameUser ? "same_user" : "users_apart", {
+    withoutCustomer: options.withoutCustomer ?? [],
+    definerFunctions: options.definerFunctions ?? [],
+  });
+  if (stops.length > 0) throw refuseTheStart(stops as [StartFinding, ...StartFinding[]]);
 
   const health: readonly HealthCheck[] = [
     {
