@@ -139,6 +139,7 @@ export function openD1<Tables>(options: D1Options): Store<Tables> {
     barrier: "filter_only",
     customers: customersOf<Tables, Database<Tables>>(() => database, kysely, {
       withoutCustomer: options.withoutCustomer,
+      everyNameKnown: true,
       // On D1 there is one binding and no users, so a query across every customer goes the
       // same way as any other: what it does not carry is the filter. The credential that
       // `middag-io/middag-js-framework#18` asks for is of Postgres, where `across` is a

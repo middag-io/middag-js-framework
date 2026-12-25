@@ -140,6 +140,82 @@ test("each pattern is hidden when it lies across the point where a text is cut",
   }
 });
 
+test("the log reads a limited part of a long text, and leaves no half of a value behind", () => {
+  const values = {
+    email: "someone.with.a.long.name@example.com",
+    jwt: PATTERNS["jwt"] as string,
+    address: "postgres://root:hunter2hunter2@localhost/app",
+    quoted: `postgres://root:hun"ter2<hunter2@localhost/app`,
+    named: "password=hunter2hunter2",
+    phone: "+55 11 91234-5678",
+    cpf: "123.456.789-09",
+  };
+  // What is hidden makes the text shorter, so what is at the end of the part that is read
+  // comes into the part that is written.
+  const many = `password=${"x".repeat(700)} `.repeat(11);
+  for (const [name, value] of Object.entries(values)) {
+    for (let shown = 1; shown < value.length; shown++) {
+      const { logger, line } = writingLogger();
+      const before = `${many}${"-".repeat(8192 - many.length - shown - 1)} `;
+      logger.log("info", "long", { note: `${before}${value} and ${"more ".repeat(9000)}` });
+      const note = String(line()["note"]);
+      expect(note.length, name).toBeLessThanOrEqual(4096);
+      // Nothing of the value but the kind of its address, which says nothing.
+      expect(note, `${name}, ${shown} characters of it`).toMatch(/- (postgres)?\[redacted\]$/);
+    }
+  }
+});
+
+test("a long JSON with no space keeps what comes before the limit", () => {
+  const { logger, line } = writingLogger();
+  logger.log("info", "long", { note: JSON.stringify(Array(3000).fill({ id: "one" })) });
+  expect(line()["note"]).toHaveLength(4096);
+  expect(String(line()["note"])).toMatch(/^\[\{"id":"one"\},/);
+});
+
+test("a long text costs a limited time, whatever it is made of", () => {
+  const { logger, written, text } = writingLogger();
+  const long = (piece: string): string => piece.repeat(Math.ceil(200_000 / piece.length));
+  const started = Date.now();
+  for (const piece of [
+    "a",
+    "1",
+    "://a:",
+    "://",
+    "eyJ",
+    "token",
+    "a@",
+    "+1",
+    '"',
+    "\\",
+    "token=[",
+  ]) {
+    logger.log("info", "long", { note: long(piece), error: new Error(long(piece)) });
+    logger.log("info", "long", { [long(piece)]: 1 });
+    logger.log("info", long(piece));
+  }
+  // And the sum of many: it is a line that is too long, and says only what it was.
+  const each = Array.from({ length: 300 }, () => long("a "));
+  logger.with({ requestId: "req_1" }).log("info", "many", { each });
+  expect(JSON.parse(text())).toEqual({
+    level: "info",
+    event: "many",
+    requestId: "req_1",
+    truncated: true,
+  });
+  expect(written).toHaveLength(34);
+  expect(Date.now() - started).toBeLessThan(20_000);
+}, 60_000);
+
+test("many texts that hide almost everything are still a line that is too long", () => {
+  const { logger, line } = writingLogger();
+  const hidden = `password=${"x".repeat(8000)}`;
+  logger.log("info", "few", { each: Array.from({ length: 8 }, () => hidden) });
+  expect(line()["each"]).toEqual(Array.from({ length: 8 }, () => "password=[redacted]"));
+  logger.log("info", "many", { each: Array.from({ length: 9 }, () => hidden) });
+  expect(line()).toEqual({ level: "info", event: "many", truncated: true });
+});
+
 test("a text is cut at 4 KB, and the line is still JSON", () => {
   const { logger, line, text } = writingLogger();
   logger.log("info", "long", { note: `${"a".repeat(5000)}END` });
@@ -164,6 +240,65 @@ test("what only looks sensitive stays readable", () => {
   }
 });
 
+test("who enters an address is hidden, whatever the server is called", () => {
+  const written = (note: string): unknown => {
+    const { logger, line } = writingLogger();
+    logger.log("info", "tried", { note });
+    return line()["note"];
+  };
+  for (const server of ["db.example/app", "localhost/app", "localhost:5432", "[::1]:5432/app"]) {
+    expect(written(`at postgres://root:hunter2@${server} now`)).toBe(
+      `at postgres://[redacted]@${server} now`,
+    );
+  }
+  expect(written("https://ghp_abc@git.example/one.git")).toBe(
+    "https://[redacted]@git.example/one.git",
+  );
+  expect(written("redis://:hunter2@cache")).toBe("redis://[redacted]@cache");
+  // Characters that had to be escaped and were not.
+  for (const password of ["hun@ter2", "hun/ter2", "hun?ter2", "hun#ter2", "12x/hunter2"]) {
+    expect(written(`mysql://root:${password}@localhost/app`), password).not.toContain("ter2");
+  }
+});
+
+test("a name that is never written hides its value inside a text too", () => {
+  const cases: Record<string, string> = {
+    "failed: password=hunter2, retry": "failed: password=[redacted], retry",
+    "PASSWORD: hunter2": "PASSWORD: [redacted]",
+    "db_password = hunter2 at start": "db_password = [redacted] at start",
+    "password => hunter2": "password => [redacted]",
+    'password="two words" and more': 'password="[redacted]" and more',
+    "password='two words' and more": "password='[redacted]' and more",
+    '{"api_key":"k-1","n":2}': '{"api_key":"[redacted]","n":2}',
+    '{"pwd":1234,"n":2}': '{"pwd":[redacted],"n":2}',
+    '{"password":"a\\"b","n":2}': '{"password":"[redacted]","n":2}',
+    '{\\"password\\":\\"two words\\",\\"n\\":2}': '{\\"password\\":\\"[redacted]\\",\\"n\\":2}',
+    '{"token":["t-1","t-2"],"n":2}': '{"token":[redacted]',
+    'token: {"a":{"b":1},"c":"s-1"} and\nthe next line': "token: [redacted]\nthe next line",
+    "failed (password=hunter2) twice": "failed (password=[redacted]) twice",
+    "Cookie: theme=dark; session=s-1; other=s-2\nHost: x": "Cookie: [redacted]\nHost: x",
+    "Authorization: ApiKey s-1": "Authorization: [redacted]",
+    "redis://cache:6379,password=s-1": "redis://cache:6379,password=[redacted]",
+    "Server=tcp://db:1433;Password=s-1;": "Server=tcp://db:1433;Password=[redacted];",
+    "http://a.example;cookie=s-1": "http://a.example;cookie=[redacted]",
+    "token_exception=s-1": "token_exception=[redacted]",
+    "password_error: s-1": "password_error: [redacted]",
+    "Proxy-Authorization: Bearer s-1 more": "Proxy-Authorization: [redacted]",
+    "password=hun,ter;2&x next": "password=[redacted] next",
+    "password=hun\\ter2 next": "password=[redacted] next",
+    "Authorization: Basic cm9vdDpodW50ZXIy": "Authorization: [redacted]",
+    "client-secret=s-1": "client-secret=[redacted]",
+    // Nothing was there to hide.
+    'password="" was sent': 'password="" was sent',
+  };
+  for (const [note, wanted] of Object.entries(cases)) {
+    const { logger, line } = writingLogger();
+    logger.log("info", "tried", { note, error: new Error(note) });
+    expect(line()["note"]).toBe(wanted);
+    expect((line()["error"] as Record<string, unknown>)["message"]).toBe(wanted);
+  }
+});
+
 test("hiding by pattern does not eat what is only prose", () => {
   // A pattern that is too wide is its own kind of failure: a log nobody can read.
   const { logger, text } = writingLogger();
@@ -174,6 +309,14 @@ test("hiding by pattern does not eat what is only prose", () => {
     handle: "the package @middag-io/framework answers",
     path: "GET /v1/charge took 120 ms",
     plus: "the total went up by +2",
+    named: "the password was changed, and the token is gone",
+    port: "http://localhost:8080/@middag-io/framework",
+    file: "at run (file:///srv/node_modules/@middag-io/framework/dist/log.js:10:5)",
+    page: "https://example.com/@someone/posts",
+    service: "https://email-service:8080/health answered",
+    failure: "TokenExpiredError: the time is over",
+    refusal: "AuthorizationError: not allowed to read /admin",
+    server: "https://cookie-service:8443/health answered 200 in 12 ms",
   };
   logger.log("info", "prose", kept);
   for (const value of Object.values(kept)) {
@@ -320,11 +463,15 @@ test("with does not change the logger it came from", () => {
   expect(JSON.parse(written[1]!.line)).toHaveProperty("requestId", "req_1");
 });
 
-test("an event that is not snake_case is written as it is, and the line says so", () => {
-  const { logger, line } = writingLogger();
-  logger.log("info", "Not An Event");
-  expect(line()["event"]).toBe("Not An Event");
-  expect(line()["eventInvalid"]).toBe(true);
+test("an event that is not a name is not written, and the line says so", () => {
+  const { logger, line, text } = writingLogger();
+  for (const event of ["Not An Event", "order 42 of someone@example.com", "a-b", "", " a"]) {
+    logger.log("info", event, { kept: 1 });
+    expect(line()).toEqual({ level: "info", event: "invalid_event", eventInvalid: true, kept: 1 });
+  }
+  logger.log("info", ["one"] as unknown as string);
+  expect(line()["event"]).toBe("invalid_event");
+  expect(text()).not.toContain("one");
 
   const good = writingLogger();
   good.logger.log("info", "receipt_sent");

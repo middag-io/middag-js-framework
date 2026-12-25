@@ -21,14 +21,26 @@ const REDACTED = "[redacted]";
 /** A text longer than this is cut. */
 const MAX_TEXT = 4096;
 
+/**
+ * How much of a text the patterns read. It is more than what is written, because what they
+ * hide makes the text shorter, and what comes after then takes its place.
+ */
+const MAX_READ = 2 * MAX_TEXT;
+
 /** A line longer than this keeps only what says what it was. */
 const MAX_LINE = 32768;
+
+/** How much the patterns read for one line, over all of its texts. */
+const MAX_READ_LINE = 2 * MAX_LINE;
 
 /** How far down a chain of causes is written. */
 const MAX_CAUSES = 5;
 
 /** An event is a stable name, in `snake_case`. */
 const EVENT = /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/;
+
+/** What is written in the place of an event that is not one. */
+const INVALID_EVENT = "invalid_event";
 
 /** The names that are never written. A name that contains one of these is enough. */
 const HIDDEN: readonly string[] = [
@@ -52,18 +64,72 @@ const HIDDEN: readonly string[] = [
   "phone",
 ];
 
+/** Not the server of an address: `https://token-service:8080`. */
+const NOT_A_SERVER = String.raw`(?<!:\/\/[a-z0-9.-]{0,254})`;
+
+/** Not the name of an error: `TokenExpiredError: …`. */
+const NOT_AN_ERROR = String.raw`(?![a-z0-9]{0,40}(?:error|exception):[ \t])`;
+
+/**
+ * A header written in a text. All of it is the value, up to the end of the line.
+ */
+const HEADER_IN_TEXT = new RegExp(
+  [
+    NOT_A_SERVER,
+    `((?:authorization|cookie)${NOT_AN_ERROR}`,
+    String.raw`[\w-]{0,40}[ \t]*[:=]+>?[ \t]*)(?!\\*["'])[^\s][^\r\n]*`,
+  ].join(""),
+  "gi",
+);
+
+/**
+ * A hidden name written in a text with its value: `password=…`, `api_key: …`, and the same
+ * inside a JSON that became a text. What comes between quotes is hidden whole, a list or an
+ * object up to the end of its line, and the rest up to a space.
+ */
+const NAMED_IN_TEXT = new RegExp(
+  [
+    NOT_A_SERVER,
+    `((?:${HIDDEN.map((name) => [...name].join("[_-]?")).join("|")})`,
+    NOT_AN_ERROR,
+    String.raw`[\w-]{0,40}`,
+    String.raw`\\*["']?[ \t]*[:=]+>?[ \t]*)`,
+    "(?:",
+    [
+      String.raw`(")(?:[^"\\]|\\.)+`,
+      String.raw`(')(?:[^'\\]|\\.)+`,
+      String.raw`(\\+["'])[^"'\\]+`,
+      String.raw`\[redacted\]`,
+      String.raw`[[{][^\r\n]*`,
+      String.raw`(?:[^\s"'&,;)}\\]|\\(?!["'])|[&,;)}](?=[^\s"'&,;)}]))+`,
+    ].join("|"),
+    ")",
+  ].join(""),
+  "gi",
+);
+
 /**
  * What is hidden inside a text, wherever it is. None of these asks for a boundary before it,
  * so a value glued to another word is hidden too: it fails closed.
  */
 const PATTERNS: readonly { readonly find: RegExp; readonly put: string }[] = [
+  // Who enters an address, before its `@`. It goes first, because what is left of it looks
+  // like an e-mail. The second half is a password with a `/` or a `?` that nobody escaped,
+  // which is not the port of `localhost:8080/@name`.
+  {
+    find: /:\/\/(?:[^\s/?#]+|[^\s/?#:@"'<>]*:(?!\d{1,5}[/?#])[^\s"'<>]+)@/g,
+    put: `://${REDACTED}@`,
+  },
   { find: /Bearer\s+[A-Za-z0-9._~+/=-]+/gi, put: REDACTED },
   { find: /eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, put: REDACTED },
-  { find: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, put: REDACTED },
+  // No address of e-mail is longer than 254.
+  { find: /[A-Za-z0-9._%+-]{1,254}@[A-Za-z0-9.-]{1,254}\.[A-Za-z]{2,}/g, put: REDACTED },
   { find: /\d{3}\.\d{3}\.\d{3}-\d{2}/g, put: REDACTED },
   { find: /\+\d[\d\s().-]{6,}\d/g, put: REDACTED },
   // Only in an address, so that a question mark in a sentence is left alone.
-  { find: /([a-z][a-z0-9+.-]*:\/\/\S*?\?)\S*/gi, put: `$1${REDACTED}` },
+  { find: /(:\/\/(?:[^\s?:]|:(?!\/\/))*\?)\S*/g, put: `$1${REDACTED}` },
+  { find: HEADER_IN_TEXT, put: `$1${REDACTED}` },
+  { find: NAMED_IN_TEXT, put: `$1$2$3$4${REDACTED}` },
 ];
 
 /** The four levels of a line. */
@@ -184,20 +250,46 @@ function read(get: () => unknown): unknown {
   }
 }
 
+/** How much of one line is still to be read. Below zero, something was not read at all. */
+interface Left {
+  characters: number;
+}
+
+/**
+ * The part of a text that the patterns read, and what stands for the rest.
+ *
+ * The last piece is left out, back to a space or a quote: a pattern does not know half of a
+ * value, and a value is never longer than its piece. Two of them may be: a telephone number
+ * has spaces inside, and who enters an address may have a quote. What may be the beginning
+ * of one of these is left out too.
+ */
+function partToRead(text: string): { readonly part: string; readonly rest: string } {
+  if (text.length <= MAX_READ) return { part: text, rest: "" };
+  let end = MAX_READ;
+  while (end > 0 && !/[\s"'<>]/.test(text.charAt(end - 1))) end -= 1;
+  const part = text.slice(0, end);
+  const address = part.lastIndexOf("://");
+  const whole = address === -1 || /\s/.test(part.slice(address)) ? part : part.slice(0, address);
+  return { part: whole.replace(/\+[\d\s().-]*$/, ""), rest: REDACTED };
+}
+
 /** Hides what a pattern says, and only then cuts, so that nothing is cut in half and let out. */
-function cleanText(text: string): string {
-  let cleaned = text;
+function cleanText(text: string, left: Left): string {
+  const { part, rest } = partToRead(text);
+  left.characters -= part.length;
+  if (left.characters < 0) return REDACTED;
+  let cleaned = part;
   for (const { find, put } of PATTERNS) cleaned = cleaned.replace(find, put);
-  return cleaned.length > MAX_TEXT ? cleaned.slice(0, MAX_TEXT) : cleaned;
+  return (cleaned + rest).slice(0, MAX_TEXT);
 }
 
 /** The same, over what is already plain data. */
-function clean(value: unknown): unknown {
-  if (typeof value === "string") return cleanText(value);
-  if (Array.isArray(value)) return value.map(clean);
+function clean(value: unknown, left: Left): unknown {
+  if (typeof value === "string") return cleanText(value, left);
+  if (Array.isArray(value)) return value.map((item: unknown) => clean(item, left));
   if (typeof value === "object" && value !== null) {
     const written: Record<string, unknown> = {};
-    for (const [name, item] of Object.entries(value)) written[name] = clean(item);
+    for (const [name, item] of Object.entries(value)) written[name] = clean(item, left);
     return written;
   }
   return value;
@@ -277,7 +369,7 @@ function loggerOf(settings: Settings, carried: Record<string, unknown>): Logger 
       if (level === "debug" && !settings.debug) return;
       try {
         // This is also where an `event` that cannot even become a text stops.
-        const named = EVENT.test(event);
+        const named = EVENT.test(event) && typeof event === "string";
 
         const body = { ...(fields ?? {}), ...carried };
         delete body["level"];
@@ -285,19 +377,24 @@ function loggerOf(settings: Settings, carried: Record<string, unknown>): Logger 
         if (settings.time) delete body["time"];
 
         const written = plain(body, new Set(), 0) as Record<string, unknown>;
-        const safe = clean(settings.hide(written)) as Record<string, unknown>;
-        const head: Record<string, unknown> = { level, event };
+        const left: Left = { characters: MAX_READ_LINE };
+        const safe = clean(settings.hide(written), left) as Record<string, unknown>;
+        // What is not a name may be carrying a value, so it is not written at all.
+        const head: Record<string, unknown> = { level, event: named ? event : INVALID_EVENT };
         if (settings.time) head["time"] = new Date().toISOString();
         if (!named) head["eventInvalid"] = true;
 
         const line = lineOf({ ...head, ...safe });
-        if (line.length <= MAX_LINE) {
+        if (line.length <= MAX_LINE && left.characters >= 0) {
           settings.write(level, line);
           return;
         }
         // Too long to keep: only what says what the line was.
         const only = plain(carried, new Set(), 0) as Record<string, unknown>;
-        const kept = clean(settings.hide(only)) as Record<string, unknown>;
+        const kept = clean(settings.hide(only), { characters: MAX_READ_LINE }) as Record<
+          string,
+          unknown
+        >;
         settings.write(level, lineOf({ ...head, ...kept, truncated: true }));
       } catch {
         tell(settings, level, event);
@@ -309,7 +406,7 @@ function loggerOf(settings: Settings, carried: Record<string, unknown>): Logger 
 /** The last thing a logger can say. It never throws either. */
 function tell(settings: Settings, level: LogLevel, event: unknown): void {
   try {
-    const named = typeof event === "string" ? event : "unknown";
+    const named = typeof event === "string" && EVENT.test(event) ? event : INVALID_EVENT;
     settings.write(level, lineOf({ level, event: named, logFailed: true }));
   } catch {
     // There is nowhere left to say it.
