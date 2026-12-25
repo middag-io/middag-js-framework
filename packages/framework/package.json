@@ -1,6 +1,6 @@
 {
   "name": "@middag-io/framework",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MIDDAG Framework for TypeScript: errors, configuration, log, modules and events.",
   "license": "Apache-2.0",
   "type": "module",
