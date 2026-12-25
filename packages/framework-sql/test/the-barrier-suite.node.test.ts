@@ -79,16 +79,15 @@ async function sawOn(
 }
 
 /**
- * The one rule that does not hold on any database today, and the reason.
+ * Nothing. A database the framework made holds every rule this suite has.
  *
- * `framework_customer_access` has no policy until `framework_internal` of
- * `middag-io/middag-js-framework#18` lands, and it cannot be waved through by naming it:
- * it **has** a `customer_ref`, so a project that listed it as having no customer would
- * break a different rule instead. That is the design — #19 says a service over a table
- * with no policy is one this refuses to start — so it is written here as the baseline and
- * not worked around. When #18 lands this list is empty, and these tests say so.
+ * It was one, and the reason was written here: `framework_customer_access` had no policy,
+ * because `framework_internal` of `middag-io/middag-js-framework#18` was written and
+ * never called on it. The runner calls it now, the moment the users are known, and the
+ * baseline this file kept is gone — which is what the note here said would happen, and
+ * the one kind of expectation that is good news when it changes.
  */
-const TODAY: readonly string[] = ["row-level security is on for every table of a customer"];
+const TODAY: readonly string[] = [];
 
 const PROTECTED = {
   "0001_invoice.sql":
@@ -116,11 +115,12 @@ describe.skipIf(verdict !== "run")("the suite the package publishes", () => {
 
     expect(allHeld(seen)).toBe(false);
     const failed = whatFailed(seen);
-    expect(failed.map((one) => one.name)).toEqual(TODAY);
-    // Named, and beside the one that was already there: a rule that broke says every
-    // thing that broke it, and not the first.
+    expect(failed.map((one) => one.name)).toEqual([
+      "row-level security is on for every table of a customer",
+    ]);
+    // Named: a rule that broke says every thing that broke it, and the table the project
+    // forgot is the only thing that broke this one.
     expect(failed[0]?.says).toContain("public.forgotten");
-    expect(failed[0]?.says).toContain("public.framework_customer_access");
   });
 
   test("a second policy breaks its own rule and not the others", async () => {

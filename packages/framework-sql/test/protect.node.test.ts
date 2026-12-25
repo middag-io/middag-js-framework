@@ -103,7 +103,10 @@ describe.skipIf(verdict !== "run")("framework_protect and framework_share", () =
       // Two policies: the one of the customer, and `framework_one_user` of
       // middag-io/middag-js-framework#18, which lets through the role that runs the
       // migrations and nobody else.
-    ).toBe("true true 2");
+      // Three: the one of the customer, `framework_one_user` of
+      // middag-io/middag-js-framework#18, and `framework_across`, which is what makes
+      // `customers.across()` answer anything on this table.
+    ).toBe("true true 3");
 
     // What the service may do with it, and with the sequence the `bigserial` made.
     expect(
@@ -131,7 +134,7 @@ describe.skipIf(verdict !== "run")("framework_protect and framework_share", () =
         url,
         "select count(*)::text as said from pg_policy where polrelid='invoice'::regclass",
       ),
-    ).toBe("2");
+    ).toBe("3");
     expect(
       await says(
         url,
@@ -215,8 +218,9 @@ describe.skipIf(verdict !== "run")("framework_protect and framework_share", () =
         url,
         "select count(*)::text as said from pg_policy where polrelid='invoice'::regclass",
       ),
-      // Two: the one of the customer, and the one that lets a migration through.
-    ).toBe("2");
+      // Three: the one of the customer, the one that lets a migration through, and
+      // `framework_across` of middag-io/middag-js-framework#18.
+    ).toBe("3");
   });
 
   test("with no users written, nothing that grants a permission runs", async () => {
@@ -251,8 +255,10 @@ describe.skipIf(verdict !== "run")("framework_protect and framework_share", () =
   });
 
   test("what framework_protect makes is a database this framework starts over", async () => {
-    // The loop that matters. The one thing left is `framework_customer_access`, which has
-    // no policy until `framework_internal` of #18 lands — which is what #19 says it does.
+    // The loop that matters, and nothing is left: the access table of #19 is settled by
+    // the runner the moment the users are known, and `framework_across` of #18 is on
+    // every table. Read here as the owner, which sees every policy there is — including
+    // the two that are made for another user and are invisible to the user of the routes.
     const url = await migrated({
       "0001_invoice.sql":
         "create table invoice (customer_ref text not null, id bigserial, total int not null);\n" +
@@ -277,6 +283,6 @@ describe.skipIf(verdict !== "run")("framework_protect and framework_share", () =
       withoutCustomer: ["public.currency"],
       definerFunctions: [],
     });
-    expect(findings.flatMap((one) => one.names)).toEqual(["public.framework_customer_access"]);
+    expect(findings.flatMap((one) => one.names)).toEqual([]);
   });
 });

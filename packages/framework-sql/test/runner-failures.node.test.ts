@@ -237,4 +237,32 @@ describe.skipIf(verdict !== "run")("what the runner does when the database will 
     },
     SLOW,
   );
+
+  test(
+    "a user that was named and never made is refused by name, before any permission",
+    async () => {
+      // `users.sql` makes the four users, once for each environment, **before the first
+      // migration**. Named and not made, the runner used to write the three names into
+      // `framework_setting` and carry on; the failure then landed in a migration of the
+      // project, at whichever `framework_protect` came first, as a line of the driver
+      // about a role nobody had mentioned in that file.
+      const url = await database();
+
+      expect(
+        await codeOf(() =>
+          migrate(
+            options(url, {
+              users: {
+                mode: "apart",
+                app: "nobody_app",
+                framework: "nobody_fw",
+                across: "nobody_across",
+              },
+            }),
+          ),
+        ),
+      ).toBe("database_users_missing");
+    },
+    SLOW,
+  );
 });

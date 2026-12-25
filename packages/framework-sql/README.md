@@ -47,7 +47,12 @@ service what it needs on the table and on the sequences that belong to it, and w
 policy. Forcing it is not a detail: without `force`, the owner of a table reads past its own
 policies, and in a small service the owner is often who connects.
 
-`framework_share('currency')` is the other one, for a table that belongs to no customer.
+`framework_share('currency')` is the other one, for a table that belongs to no customer. It
+gives **reading** to `app` and to `across`, and nothing else: a service that writes a table
+of no customer says so itself, with a grant of its own that a reader of the migration sees.
+
+A table shared before `0007` has no grant to `across` and carries no policy of ours, so
+nothing can find it to put one on: run `framework_share` on it again.
 
 ### A key between two customers' tables carries the customer
 
@@ -110,6 +115,14 @@ A store reads the catalogue once when it opens, and refuses to start rather than
 database where the barrier is not there. Each of these is born in a migration that looked
 harmless, and none of them shows up in a test that reads its own customer's rows.
 
+**It reads before it serves anything, so a database that does not answer is a service that
+does not start.** That is the shape this is worth having in: a check that could be skipped
+when the database was slow would be a check nothing ever had to pass. A deploy during a
+maintenance window of the database does not come up, and says why.
+
+One connection for each user, and one transaction, so a start costs two connections and not
+twelve — which matters on a Worker, where Hyperdrive gives one a budget of them.
+
 | Found                                                                                         | Code                         |
 | --------------------------------------------------------------------------------------------- | ---------------------------- |
 | The user is a superuser, has `BYPASSRLS`, or owns a table that does not force the policies    | `database_user_unsafe`       |
@@ -119,6 +132,8 @@ harmless, and none of them shows up in a test that reads its own customer's rows
 | A `security definer` function the user can run that is not in `definerFunctions`              | `function_unprotected`       |
 | A table of `withoutCustomer` that has a `customer_ref` column                                 | `table_unprotected`          |
 | A view that is not `security_invoker`, or a materialized view outside `withoutCustomer`       | `table_unprotected`          |
+| `app` and `framework` are one credential written twice, with no `same_user`                   | `database_user_unsafe`       |
+| `framework` can reach a table of the project, which it is read before the customer is known   | `database_user_unsafe`       |
 
 Permissive policies **add up**, so one more opens the table whatever the first one says: a
 policy of another name beside ours is the end of the barrier for that table, and not a detail.
@@ -183,6 +198,12 @@ const mine = await database.run(database.query.selectFrom("note").selectAll());
 // with the request and the actor, and an empty one is refused.
 const all = store.customers.across(context, "the nightly list of unpaid invoices");
 ```
+
+On Postgres that query goes out as the user `across`, which holds a grant and a policy of
+its own on every table `framework_protect`, `framework_share` and `framework_internal`
+touch — made by `0007`, and by nothing before it. A store with no credential for `across`
+refuses the call with `across_not_available` rather than serving it as the user of the
+routes, which would answer the rows of one customer to a question asked about all of them.
 
 Declare the column so that the types say what the filter does:
 
@@ -275,7 +296,8 @@ to hang it on, and a connection nobody closes lives as long as the isolate does.
 
 With three users of the database, one request holds up to three connections, one for each
 address. That is the number to put beside the limit of connections of the Worker and of
-the database.
+the database. The check at the start costs one more for each user it asks, once, before
+the first request.
 
 ### The client of the outside, used inside a transaction
 

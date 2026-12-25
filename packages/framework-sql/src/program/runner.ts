@@ -517,6 +517,49 @@ async function settleUsers(client: Client, users: Users): Promise<void> {
   }
 }
 
+/**
+ * Calls `framework_settle()`, and says nothing if this database has no such function.
+ *
+ * Only where the runner was told the users. Everything it does needs a name:
+ * `framework_user('app')` raises where nobody has been told one, which is the right
+ * answer to a permission asked for nobody in particular, and a reason to not ask rather
+ * than a failure to let through.
+ *
+ * A database whose files of the framework are older than this runner has none, and that
+ * is a database this runner is about to bring forward rather than one to refuse: the
+ * function arrives with `0007`, in the same run. Asking the catalogue first is a line, and
+ * reading the failure of a missing function out of a driver is a guess.
+ */
+async function settle(client: Client, users: Users): Promise<void> {
+  const there = await one<{ there: boolean }>(
+    client,
+    "select to_regproc('framework_settle') is not null as there",
+  );
+  if (there?.there !== true) return;
+
+  // A role that is not there is said by name, and not left as the driver's own line.
+  //
+  // This is the first thing the runner does that needs the roles to exist and not only to
+  // be named: before it, `--users` wrote three names into `framework_setting` and a
+  // database whose `users.sql` had never been run went on and failed later, in a migration
+  // of the project, at whichever `framework_protect` came first. `users.sql` runs once per
+  // environment **before the first migration**, and this is where that order is checked.
+  const missing = await client.query<{ name: string }>(
+    `select name from unnest($1::text[]) as wanted(name)
+      where not exists (select 1 from pg_roles where rolname = wanted.name)`,
+    [[...new Set([users.app, users.framework, users.across])]],
+  );
+  if (missing.rows.length > 0) {
+    conflict(
+      "database_users_missing",
+      `This database has no role called ${missing.rows.map((row) => row.name).join(", ")}. ` +
+        "`users.sql` makes the users, once for each environment, before the first migration.",
+    );
+  }
+
+  await client.query("select framework_settle()");
+}
+
 function ledgerOf(framework: readonly MigrationFile[]): MigrationFile {
   const ledger = framework[0];
   if (ledger === undefined || ledger.number !== 0) {
@@ -632,6 +675,19 @@ export async function migrate(options: RunnerOptions): Promise<MigrationReport |
     // `-- no-transaction` runs outside one, and a `set local` there is gone before its
     // first statement. This connection belongs to `migrate` and to nothing else.
     await client.query("select set_config('framework.migration', 'yes', false)");
+    // And now that the users are written and the mark is set, everything the framework
+    // could not do to its own tables from inside a file of the framework.
+    //
+    // `framework_settle()` gives the access table of middag-io/middag-js-framework#19 its
+    // policy and its grants, and gives `across` what middag-io/middag-js-framework#18 says
+    // it has. Both were promised in the comments of `0005` and of `users.sql`, and until
+    // this line neither happened: the user `framework` exists to read one table and could
+    // not read a row of it, and `customers.across()` was refused by every table it asked.
+    //
+    // It runs **after** the mark, not before: `framework_internal` forces row-level
+    // security on the table it protects, and the owner is held by that from the statement
+    // after it.
+    if (options.users !== undefined) await settle(client, options.users);
     for (const file of pending.filter((one) => one.source === "project")) {
       if (held !== undefined) await stillOurs(client, held, file.file);
       await apply(client, file);

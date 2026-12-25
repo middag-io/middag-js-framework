@@ -7,14 +7,19 @@
  */
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { createContext } from "@middag-io/framework";
+import { memoryLogger } from "@middag-io/framework/testing";
 import { verdictOn, whyItFailed } from "../../../packages/framework-sql/test/support/needs.js";
-import { freshDatabase } from "../../../packages/framework-sql/test/support/postgres.js";
+import { ask } from "../../../packages/framework-sql/test/support/postgres.js";
+import {
+  credentials,
+  servedDatabase,
+} from "../../../packages/framework-sql/test/support/served.js";
 import { closePools, openPostgres } from "../../../packages/framework-sql/src/postgres.js";
 import type { Notes } from "../src/domain/notes.js";
 import { memoryNotes } from "../src/data/memory.js";
 import { databaseNotes } from "../src/data/notes.js";
 import type { Tables } from "../src/data/notes.js";
-import { asOneUser } from "../../../packages/framework-sql/test/support/users.js";
 
 // Not this file's own doing: the suite grew with the second barrier, and closing a pool
 // and dropping a database under load no longer fits in the ten seconds a hook is given by
@@ -79,22 +84,50 @@ function holdsTheSamePromises(name: string, make: () => Promise<Notes> | Notes):
 holdsTheSamePromises("notes in memory", () => memoryNotes());
 
 describe.skipIf(verdict !== "run")("notes in Postgres", () => {
-  let own: Awaited<ReturnType<typeof freshDatabase>>;
+  let served: Awaited<ReturnType<typeof servedDatabase>>;
   let notes: Notes;
 
   beforeAll(async () => {
-    own = await freshDatabase();
-    const { database } = await openPostgres<Tables>({ ...asOneUser(own.url), timeoutMs: 5_000 });
-    // The migration of the example, applied once, as a deploy applies it.
-    await database.run(asRaw(readFileSync("examples/service/migrations/0001_note.sql", "utf8")));
-    // The example reads the package by its name, so its `Statement` is the one in `dist`;
-    // this test reaches into `src` for `openPostgres`, which is not exported yet, so its
-    // `Statement` is the one there. The two are branded by a `unique symbol` that is not
-    // exported, so they are different types on purpose — which is what stops a step of one
-    // client being passed to another. The cast is that seam and nothing else, and it goes
-    // when middag-io/middag-js-framework#18 exports `openPostgres` and the test can read
-    // the package by its name like the example does.
-    notes = databaseNotes(database as unknown as Parameters<typeof databaseNotes>[0]);
+    // The migration of the example, applied by the runner, as a deploy applies it — and
+    // not read into one statement by this test. What it has to prove includes the line
+    // `select framework_protect('note')`, and a path that skipped the runner would be
+    // proving a database no deploy makes.
+    served = await servedDatabase({
+      "0001_note.sql": readFileSync("examples/service/migrations/0001_note.sql", "utf8"),
+    });
+    const store = await openPostgres<Tables>({ ...credentials(served), timeoutMs: 5_000 });
+
+    /**
+     * One `Notes` for one customer, built per call.
+     *
+     * This is the shape middag-io/middag-js-framework#20 asks of the example: the client
+     * comes from the context, so what a module is given is a **way to make** a `Notes` and
+     * never a `Notes` that was made once. Written the other way, the store would have to
+     * hand out a database of no customer — and the user of the routes, held by the policy,
+     * reads nothing at all through one of those.
+     *
+     * The cast is the seam between the package read by its name, which is how the example
+     * reads it, and `src`, which is how this test reads `openPostgres`. `Statement` is
+     * branded by a `unique symbol` that is not exported, so the two are different types on
+     * purpose: that is what stops a step of one client being given to another.
+     */
+    const forOne = (customerRef: string): Notes =>
+      databaseNotes(
+        store.customers.for(
+          createContext({
+            requestId: `notes-${customerRef}`,
+            origin: "job",
+            log: memoryLogger(),
+            customerRef,
+            actor: { type: "system", id: "the-tests" },
+          }),
+        ) as unknown as Parameters<typeof databaseNotes>[0],
+      );
+
+    notes = {
+      put: (note) => forOne(note.customerRef).put(note),
+      byId: (id, customerRef) => forOne(customerRef).byId(id, customerRef),
+    };
   });
 
   afterAll(async () => {
@@ -103,23 +136,15 @@ describe.skipIf(verdict !== "run")("notes in Postgres", () => {
     // from the other side, and `pg` then reports `Connection terminated unexpectedly`
     // with no test to attach it to — which is how this was found.
     await closePools();
-    await own.drop();
+    await served.drop();
   });
 
   holdsTheSamePromises("over a real database", async () => {
     // Emptied rather than made again: a table made for each test would hide a key that
-    // does not hold, because nothing would ever be written over.
-    await emptyIt();
+    // does not hold, because nothing would ever be written over. Emptied by the owner,
+    // which is the one connection here that is not held to a customer — the service's own
+    // user cannot empty a table of everybody, and that is the barrier working.
+    await ask(served.admin, "delete from note");
     return notes;
   });
-
-  async function emptyIt(): Promise<void> {
-    const { database } = await openPostgres<Tables>({ ...asOneUser(own.url), timeoutMs: 5_000 });
-    await database.run(asRaw("delete from note"));
-  }
 });
-
-/** A statement of our own, which `run` sends as it sends any other. */
-function asRaw(sql: string): never {
-  return { compile: () => ({ sql, parameters: [], query: { kind: "RawNode" } }) } as never;
-}

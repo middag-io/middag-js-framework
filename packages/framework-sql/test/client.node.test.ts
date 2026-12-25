@@ -29,10 +29,11 @@ import {
   poolFor,
   undone,
 } from "../src/postgres.js";
-import { freshDatabase } from "./support/postgres.js";
+import type { PostgresDatabase } from "../src/client.js";
+import { credentials, servedDatabase } from "./support/served.js";
+import { everyCustomer } from "./support/anybody.js";
 import { verdictOn, whyItFailed } from "./support/needs.js";
 import { DATABASE } from "./support/where.js";
-import { asOneUser } from "./support/users.js";
 import { createContext, secret } from "@middag-io/framework";
 import { memoryLogger } from "@middag-io/framework/testing";
 
@@ -52,12 +53,18 @@ interface Tables {
 /**
  * A database of its own, and not the one the address names.
  *
- * Every file of this suite runs against the same server, at the same time. This one makes
- * and drops the table `note` between cases, and so does the example; on the shared
- * database they take turns finding `relation "note" already exists` and `does not exist`,
- * and the failure lands on whichever file was looking when the other moved.
+ * Every file of this suite runs against the same server, at the same time. This one empties
+ * the table `note` between cases, and so does the example; on the shared database they take
+ * turns finding rows that are not theirs, and the failure lands on whichever file was
+ * looking when the other moved.
+ *
+ * **And a database the store may actually be served from.** This file opened its store as
+ * the administrator of the server until the start read the database: a superuser, which
+ * ignores every policy, over a table that had none. Every case here passed, and together
+ * they said nothing about the barrier. `servedDatabase` is the shape a project is told to
+ * build, and `support/served.ts` says what that costs.
  */
-let address = DATABASE ?? "postgres://nobody@127.0.0.1:1/none";
+let served: Awaited<ReturnType<typeof servedDatabase>>;
 
 /** One write of the example, as a statement the runner sends. */
 function asWrite(id: string, text: string): never {
@@ -112,14 +119,19 @@ describe("undoing what is open", () => {
   });
 });
 
+/** The one table of this file, protected the way a project protects one. */
+const THE_NOTE = {
+  "0001_note.sql":
+    "create table note (id text primary key, customer_ref text not null, text text not null);\n" +
+    "select framework_protect('note');\n",
+};
+
 describe.skipIf(verdict !== "run")("the client on Postgres", () => {
-  let own: Awaited<ReturnType<typeof freshDatabase>>;
   let owner: Pool;
 
   beforeAll(async () => {
-    own = await freshDatabase();
-    address = own.url;
-    owner = new Pool({ connectionString: address });
+    served = await servedDatabase(THE_NOTE);
+    owner = new Pool({ connectionString: served.admin });
     owner.on("error", () => undefined);
   });
 
@@ -129,21 +141,22 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
     // unless they are closed. Dropping the database underneath an open one ends its
     // connections from the other side.
     await closePools();
-    await own.drop();
+    await served.drop();
   });
 
   beforeEach(async () => {
-    await owner.query("drop table if exists note");
-    await owner.query(
-      "create table note (id text primary key, customer_ref text not null, text text not null)",
-    );
+    // Emptied and filled again, and not dropped and made again: the table carries the
+    // policies now, and a `create table` between cases would hand the next one a table
+    // with none — which the start would refuse, correctly, for a reason that has nothing
+    // to do with what the case is about.
+    await owner.query("truncate note");
     await owner.query(
       "insert into note (id, customer_ref, text) values ('n1', 'a', 'one'), ('n2', 'b', 'two')",
     );
   });
 
   async function store(timeoutMs = 5_000) {
-    return openPostgres<Tables>({ ...asOneUser(address), timeoutMs });
+    return openPostgres<Tables>({ ...credentials(served), timeoutMs });
   }
 
   async function rowsNow(): Promise<string[]> {
@@ -152,7 +165,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
   }
 
   test("a query answers its rows, and the types are Kysely's", async () => {
-    const { database } = await store();
+    const database = everyCustomer(await store());
     const read = await database.run(
       database.query.selectFrom("note").select(["id", "text"]).orderBy("id"),
     );
@@ -168,7 +181,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
     for (const { why, id } of changes) {
       for (const where of ["first", "in the middle", "last"] as const) {
         test(`${why}, ${where}`, async () => {
-          const { database } = await store();
+          const database = everyCustomer(await store());
           const guarded = database.expectRows(
             id === null
               ? database.query.updateTable("note").set({ text: "changed" })
@@ -202,7 +215,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
     }
 
     test("the right number of rows lets the whole list through", async () => {
-      const { database } = await store();
+      const database = everyCustomer(await store());
       await database.atomic([
         database.expectRows(
           database.query.updateTable("note").set({ text: "changed" }).where("id", "=", "n1"),
@@ -214,7 +227,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
     });
 
     test("with no code of its own, the code is rows_unexpected", async () => {
-      const { database } = await store();
+      const database = everyCustomer(await store());
       const refused = await refusedBy(async () =>
         database.atomic([
           database.expectRows(
@@ -228,7 +241,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
   });
 
   test("an error in the middle of a transaction undoes everything", async () => {
-    const { database } = await store();
+    const database = everyCustomer(await store());
     await expect(
       database.transaction(async (tx) => {
         await tx.run(
@@ -241,7 +254,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
   });
 
   test("an atomic that failed inside a transaction undoes it, even with the error caught", async () => {
-    const { database } = await store();
+    const database = everyCustomer(await store());
     const refused = await refusedBy(async () =>
       database.transaction(async (tx) => {
         await tx.run(
@@ -268,7 +281,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
   });
 
   test("a tx used after its transaction ended is refused", async () => {
-    const { database } = await store();
+    const database = everyCustomer(await store());
     let kept!: Awaited<Parameters<Parameters<typeof database.transaction>[0]>[0]>;
     await database.transaction(async (tx) => {
       kept = tx;
@@ -283,18 +296,19 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
 
   test("a step of another client is refused", async () => {
     const one = await store();
-    const other = await openPostgres<Tables>({ ...asOneUser(address), timeoutMs: 5_000 });
-    const theirs = other.database.expectRows(
-      other.database.query.updateTable("note").set({ text: "x" }).where("id", "=", "n1"),
+    const other = await openPostgres<Tables>({ ...credentials(served), timeoutMs: 5_000 });
+    const theirsIn = everyCustomer(other);
+    const theirs = theirsIn.expectRows(
+      theirsIn.query.updateTable("note").set({ text: "x" }).where("id", "=", "n1"),
       1,
     );
-    const refused = await refusedBy(async () => one.database.atomic([theirs]));
+    const refused = await refusedBy(async () => everyCustomer(one).atomic([theirs]));
     expect(refused.code).toBe("statement_unknown");
   });
 
   describe("what the database refuses, by its code", () => {
     test("a value that is already there", async () => {
-      const { database } = await store();
+      const database = everyCustomer(await store());
       const refused = await refusedBy(async () =>
         database.run(
           database.query.insertInto("note").values({ id: "n1", customer_ref: "a", text: "again" }),
@@ -305,7 +319,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
     });
 
     test("a column that may not be null", async () => {
-      const { database } = await store();
+      const database = everyCustomer(await store());
       const refused = await refusedBy(async () =>
         database.run(
           database.query
@@ -319,7 +333,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
   });
 
   test("the address, and the password in it, are in no error", async () => {
-    const { database } = await store();
+    const database = everyCustomer(await store());
     const refused = await refusedBy(async () =>
       database.run(
         database.query.insertInto("note").values({ id: "n1", customer_ref: "a", text: "again" }),
@@ -332,7 +346,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
 
   describe("the limit of time is of the transaction", () => {
     test("one statement longer than the limit is stopped in the database", async () => {
-      const { database } = await store(300);
+      const database = everyCustomer(await store(300));
       const refused = await refusedBy(async () =>
         database.run(
           database.query.selectFrom("note").select(sql<string>`pg_sleep(3)::text`.as("slept")),
@@ -351,7 +365,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
     });
 
     test("three statements, each inside the limit and together over it", async () => {
-      const { database } = await store(900);
+      const database = everyCustomer(await store(900));
       const refused = await refusedBy(async () =>
         database.transaction(async (tx) => {
           await tx.run(
@@ -373,7 +387,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
   });
 
   test("a connection the database closed under us is not undone, and never goes back", async () => {
-    const { database } = await store();
+    const database = everyCustomer(await store());
     const refused = await refusedBy(async () =>
       database.transaction(async (tx) => {
         const [mine] = await tx.run(
@@ -413,7 +427,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
 
     for (const { why, rows, code, is } of bad) {
       test(`${why} is ${is}`, async () => {
-        const { database } = await store();
+        const database = everyCustomer(await store());
         const refused = await refusedBy(async () =>
           Promise.resolve(
             database.expectRows(
@@ -434,22 +448,28 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
   test("a connection that dies while it sits in the pool does not take the process down", () => {
     // `pg` emits `error` on the pool, and an unheard `error` of an `EventEmitter` throws.
     // The listener is why a database that restarts at night does not end the service.
-    const pool = poolFor(address);
+    const pool = poolFor(served.app);
     expect(pool.listenerCount("error")).toBeGreaterThan(0);
     expect(() => pool.emit("error", new Error("the server closed the connection"))).not.toThrow();
   });
 
   test("a limit of no time at all is a timeout, and not a wait with no end", async () => {
-    const { database } = await store(0);
+    // Not through a store. A store of no time at all cannot be opened at all any more:
+    // the start reads the catalogue before it serves anything, under the same limit, and
+    // nothing fits in none. That is the right answer for a service and the wrong shape
+    // for this case, which is about what `inOneTransaction` does with a limit already
+    // spent and not about what a store does with a limit it cannot hold.
     const refused = await refusedBy(async () =>
-      database.run(database.query.selectFrom("note").selectAll()),
+      inOneTransaction(fromPool(poolFor(served.across)), { timeoutMs: 0 }, async (send) =>
+        send({ sql: "select 1", parameters: [] } as never),
+      ),
     );
     expect(refused.code).toBe("database_timeout");
     expect(refused.kind).toBe("dependency_failed");
   });
 
   test("nothing more is sent after a step that failed, even if the project carries on", async () => {
-    const { database } = await store();
+    const database = everyCustomer(await store());
     const refused = await refusedBy(async () =>
       database.transaction(async (tx) => {
         try {
@@ -475,7 +495,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
   });
 
   test("work of the project that runs out the clock is undone before the commit", async () => {
-    const { database } = await store(400);
+    const database = everyCustomer(await store(400));
     const refused = await refusedBy(async () =>
       database.transaction(async (tx) => {
         await tx.run(
@@ -493,7 +513,8 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
 
   describe("there is one door, and the other one is shut", () => {
     let held: Awaited<ReturnType<typeof store>>;
-    const database_ = (): typeof held.database => held.database;
+    const database_ = (): ReturnType<typeof everyCustomer<Tables, PostgresDatabase<Tables>>> =>
+      everyCustomer(held);
     beforeEach(async () => {
       held = await store();
     });
@@ -504,7 +525,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
     // quietly does less than the other is the one somebody writes by accident, because it
     // is shorter.
     test("a query run by execute() is refused, and says what to write instead", async () => {
-      const { database } = await store();
+      const database = everyCustomer(await store());
       const refused = await refusedBy(async () =>
         database.query.selectFrom("note").selectAll().execute(),
       );
@@ -513,7 +534,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
     });
 
     test("and nothing of it reached the database", async () => {
-      const { database } = await store();
+      const database = everyCustomer(await store());
       await refusedBy(async () =>
         database.query
           .insertInto("note")
@@ -524,7 +545,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
     });
 
     test("executeTakeFirst and the transaction of Kysely are shut too", async () => {
-      const { database } = await store();
+      const database = everyCustomer(await store());
       expect(
         (
           await refusedBy(async () =>
@@ -543,7 +564,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
     });
 
     test("but the same query compiles, and run() sends it", async () => {
-      const { database } = await store();
+      const database = everyCustomer(await store());
       const read = await database.run(database.query.selectFrom("note").selectAll().orderBy("id"));
       expect(read.map((one) => one.id)).toEqual(["n1", "n2"]);
     });
@@ -561,7 +582,10 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
 
     const refused = await refusedBy(async () =>
       inOneTransaction(
-        fromPool(poolFor(address)),
+        // The credential of `across()`: these cases write straight through
+        // `inOneTransaction`, with no customer set, and the user of the routes is held to
+        // one by the policies. What is being measured here is the clock, not the barrier.
+        fromPool(poolFor(served.across)),
         // Large in real time, so the deadline cannot fire while this runs; small against
         // the clock that is handed in, which jumps past it between the two statements.
         { timeoutMs: 5_000 },
@@ -594,7 +618,10 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
 
     const refused = await refusedBy(async () =>
       inOneTransaction(
-        fromPool(poolFor(address)),
+        // The credential of `across()`: these cases write straight through
+        // `inOneTransaction`, with no customer set, and the user of the routes is held to
+        // one by the policies. What is being measured here is the clock, not the barrier.
+        fromPool(poolFor(served.across)),
         { timeoutMs: 5_000 },
         async (send) => {
           await send({
@@ -614,7 +641,7 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
 
   describe("the users the store was opened with", () => {
     test("three credentials is users apart, which is where across exists", async () => {
-      const store = await openPostgres<Tables>({ ...asOneUser(address), timeoutMs: 5_000 });
+      const store = await openPostgres<Tables>({ ...credentials(served), timeoutMs: 5_000 });
       expect(store.barrier).toBe("users_apart");
     });
 
@@ -622,23 +649,30 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
       // For a provider that will not let a project make users. The barrier is named for
       // what it is, so a service can read it and a person can see it in a health answer:
       // calling it `users_apart` here would be the one lie that matters.
-      const store = await openPostgres<Tables>({
-        app: secret(address),
-        framework: "same_user",
-        timeoutMs: 5_000,
-      });
-      expect(store.barrier).toBe("same_user");
+      //
+      // A database of its own, owned by the one user, because that is the mode: the role
+      // that serves the requests is the role that ran the migrations. Pointing the two
+      // credentials of this file at one address would say `same_user` without being it.
+      const alone = await servedDatabase(THE_NOTE, "same_user");
+      try {
+        const store = await openPostgres<Tables>({
+          app: secret(alone.app),
+          framework: "same_user",
+          timeoutMs: 5_000,
+        });
+        expect(store.barrier).toBe("same_user");
+      } finally {
+        await closePools();
+        await alone.drop();
+      }
     });
 
     test("without the credential for it, across is refused and not quietly served", async () => {
       // The user of the routes is held to its customer by the policies. Serving a query
       // asked about **every** customer with that user would answer the rows of one — a
       // wrong answer that reads exactly like a right one.
-      const store = await openPostgres<Tables>({
-        app: secret(address),
-        framework: secret(address),
-        timeoutMs: 5_000,
-      });
+      const { app, framework } = credentials(served);
+      const store = await openPostgres<Tables>({ app, framework, timeoutMs: 5_000 });
       const log = memoryLogger();
       const context = createContext({ requestId: "r1", origin: "job", log });
       const refused = await refusedBy(async () =>
@@ -657,11 +691,50 @@ describe.skipIf(verdict !== "run")("the client on Postgres", () => {
     expect(await health[0]?.run(new AbortController().signal)).toBe("passed");
   });
 
-  test("the health check answers failed for one that is not", async () => {
+  test("the health check answers failed for one that went away", async () => {
+    // Opened over a database that was there, and asked after it was gone. It cannot be
+    // opened over one that is not there at all any more: the start reads the catalogue
+    // before it serves anything, so an address nobody answers is refused rather than
+    // served with a health check that says so. That is the whole of what being wired
+    // changed, and this is where it shows.
+    const going = await servedDatabase(THE_NOTE);
     const { health } = await openPostgres<Tables>({
-      ...asOneUser("postgres://nobody:nothing@127.0.0.1:1/none"),
+      ...credentials(going),
       timeoutMs: 500,
     });
+    expect(await health[0]?.run(new AbortController().signal)).toBe("passed");
+    await closePools();
+    await going.drop();
     expect(await health[0]?.run(new AbortController().signal)).toBe("failed");
+    await closePools();
+  });
+
+  test("a database the start may not serve from is refused, and says every reason", async () => {
+    // The promise of middag-io/middag-js-framework#17, asked of a service and not of a
+    // function: a table made without the second barrier stops the service from starting.
+    // It was true of `whatStopsTheStart` and of nothing else — `openPostgres` never called
+    // it — and this is the case that would have said so.
+    // The shape it really takes: a table made, the user of the service given what it
+    // needs to read it, and `framework_protect` forgotten. A table nobody granted is not
+    // a finding and should not be — the user cannot reach it, so it is behind no barrier
+    // because it is behind a locked door.
+    const open = await servedDatabase({
+      "0001_loose.sql":
+        "create table loose (id text primary key, customer_ref text not null);\n" +
+        "do $$ begin execute format('grant select, insert, update, delete on loose to %I', " +
+        "framework_user('app')); end $$;\n",
+    });
+    try {
+      const refused = await refusedBy(async () =>
+        openPostgres<Tables>({ ...credentials(open), timeoutMs: 5_000 }),
+      );
+      expect(refused.kind).toBe("not_configured");
+      expect(refused.code).toBe("table_unprotected");
+      expect(refused.message).toContain("public.loose");
+      expect(refused.message).toContain("row-level security is off");
+    } finally {
+      await closePools();
+      await open.drop();
+    }
   });
 });

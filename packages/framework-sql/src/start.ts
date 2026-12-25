@@ -42,14 +42,33 @@ export interface LooseRole {
 
 /** Everything the start read, from the roles and from the tables. */
 export interface WhatTheStartRead {
-  /** One for each user this store was given. */
+  /** One for each user this store was given, the user of the routes first. */
   readonly users: readonly Attributes[];
   readonly loose: readonly LooseRole[];
   readonly relations: readonly Relation[];
   readonly policies: readonly Policy[];
   readonly references: readonly Reference[];
   readonly functions: readonly DefinerFunction[];
+  /**
+   * What the user of the framework's own tables can reach, read as that user.
+   *
+   * `middag-io/middag-js-framework#18` gives it one job — the tables of the framework, of
+   * every customer — and says in the same breath what it must not have: "Permission denied
+   * in those of the project". Nothing held it to that, and nothing could have: what a role
+   * may read is a question only that role can answer about itself. So it is asked, and a
+   * table of the project it can reach is a second user with the run of the place, which is
+   * the first barrier gone rather than the second.
+   *
+   * Absent where there is no second user, which is `same_user`. Its name travels with
+   * its reading, and is not looked up beside it: the two are one answer, and a name read
+   * from somewhere else is a name that can be of somebody else.
+   */
+  readonly frameworkUser?:
+    { readonly name: string; readonly reaches: readonly Relation[] } | undefined;
 }
+
+/** One way of asking the database something, which is all the start needs of a client. */
+export type Ask = <Row>(sql: string) => Promise<readonly Row[]>;
 
 /**
  * Everything the start has to ask, in the order it asks it.
@@ -61,8 +80,9 @@ export interface WhatTheStartRead {
  * the user of the service, because the question is what **it** can reach.
  */
 export async function whatTheStartReads(
-  ofEachUser: readonly (<Row>(sql: string) => Promise<readonly Row[]>)[],
-  ofTheService: <Row>(sql: string) => Promise<readonly Row[]>,
+  ofEachUser: readonly Ask[],
+  ofTheService: Ask,
+  ofTheFrameworkUser?: Ask,
 ): Promise<WhatTheStartRead> {
   const users = await Promise.all(
     ofEachUser.map(async (ask) => (await ask<Attributes>(ABOUT_THE_USER))[0] as Attributes),
@@ -74,7 +94,20 @@ export async function whatTheStartReads(
     policies: await ofTheService<Policy>(THE_POLICIES),
     references: await ofTheService<Reference>(THE_REFERENCES),
     functions: await ofTheService<DefinerFunction>(THE_DEFINER_FUNCTIONS),
+    ...(ofTheFrameworkUser === undefined
+      ? {}
+      : {
+          frameworkUser: {
+            name: ((await ofTheFrameworkUser<Attributes>(ABOUT_THE_USER))[0] as Attributes).user,
+            reaches: await ofTheFrameworkUser<Relation>(THE_RELATIONS),
+          },
+        }),
   };
+}
+
+/** A table of the framework, told by the one prefix every one of them carries. */
+function ofTheFramework(name: string): boolean {
+  return name.slice(name.lastIndexOf(".") + 1).startsWith("framework_");
 }
 
 /** One thing that stops the start, said so that a person can act on it. */
@@ -94,13 +127,57 @@ function ofTheUsers(
     superusers: loose.filter((one) => one.superuser).map((one) => one.name),
     loose: loose.filter((one) => !one.superuser).map((one) => one.name),
   };
-  return users.flatMap((who) =>
+  const each = users.flatMap((who) =>
     whatIsWrongWith(who, mode, others).map((found: UserFinding) => ({
       code: "database_user_unsafe",
       about: found.user,
       says: found.says,
     })),
   );
+
+  // Two users that turn out to be one.
+  //
+  // `middag-io/middag-js-framework#18` asks for this by name, and it is not a thing the
+  // attributes of either one can show: both may be perfectly ordinary, and the hole is
+  // that there is only one of them. A store given the same address twice says
+  // `users_apart` and has none, which is the kind of answer that reads right in a health
+  // check and in a log for as long as nobody looks.
+  const names = users.map((who) => who.user);
+  const together =
+    mode === "users_apart" && names.length > 1 && new Set(names).size !== names.length
+      ? [
+          {
+            code: "database_user_unsafe",
+            about: names[0] as string,
+            says:
+              "is also the user of the tables of the framework, and this store says its " +
+              "users are apart: one credential written twice is one barrier, not two",
+          },
+        ]
+      : [];
+
+  return [...each, ...together];
+}
+
+/**
+ * Tables of the project the user of the framework's own tables can read.
+ *
+ * That user is read **before** the customer of a request is known, which is the whole of
+ * what it is for. A project table within its reach is a way to every customer's rows that
+ * does not go through the filter and does not go through a policy either.
+ */
+function whatTheFrameworkUserReaches(read: WhatTheStartRead, mode: Mode): readonly StartFinding[] {
+  if (mode !== "users_apart" || read.frameworkUser === undefined) return [];
+  const { name, reaches } = read.frameworkUser;
+  return reaches
+    .filter((one) => one.readable && !one.ofAnExtension && !ofTheFramework(one.name))
+    .map((one) => ({
+      code: "database_user_unsafe",
+      about: name,
+      says:
+        `reaches ${one.name}, which is a table of the project: that user is read before ` +
+        "anybody knows the customer, so what it reaches it reaches for every customer",
+    }));
 }
 
 /**
@@ -115,6 +192,7 @@ export function whatStopsTheStart(
 ): readonly StartFinding[] {
   return [
     ...ofTheUsers(read.users, read.loose, mode),
+    ...whatTheFrameworkUserReaches(read, mode),
     ...whatIsWrongWithTheDatabase(read, accepted).flatMap((found) =>
       found.names.map((about) => ({ code: found.code, about, says: found.says })),
     ),

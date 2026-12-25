@@ -8,16 +8,22 @@ import { secret } from "@middag-io/framework";
 import type { Secret } from "@middag-io/framework";
 
 /**
- * The three users of a store, all of them the one address a test was given.
+ * The three users of a store, each at its own address.
  *
  * Three credentials and not one, because that is `users_apart` — the shape
  * `middag-io/middag-js-framework#18` asks for, and the only one where `across()` exists at
- * all. They point at the same place because a test that is not about the users has no
- * second place to point them at; what it is testing is the filter, or the clock, or the
- * client, and those do not care whose address it is.
- *
- * A test that **is** about the users says the three itself, with three real ones.
+ * all. **And three addresses and not one**: the start reads the catalogue before it serves
+ * anything, and one credential written three times is one barrier wearing the name of
+ * two, which it now says so by name.
  */
-export function asOneUser(address: string): { app: Secret; framework: Secret; across: Secret } {
-  return { app: secret(address), framework: secret(address), across: secret(address) };
+export function theThreeUsers(where: { app: string; framework: string; across: string }): {
+  app: Secret;
+  framework: Secret;
+  across: Secret;
+} {
+  return {
+    app: secret(where.app),
+    framework: secret(where.framework),
+    across: secret(where.across),
+  };
 }

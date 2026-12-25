@@ -14,8 +14,9 @@ create table note (
     constraint note_text check (text <> '' and length(text) <= 500)
 );
 
--- `select framework_protect('note');` belongs here and is not here yet: the function is of
--- middag-io/middag-js-framework#17, which is being written. It lands with that issue, and
--- until then this example has the filter and not the second barrier. It is written down
--- rather than left out quietly, because a table a customer owns and no policy guards is
--- exactly what #17 refuses to start a service over.
+-- The second barrier. `framework_protect` of middag-io/middag-js-framework#17 turns on
+-- row-level security, forces it, writes the policy of the customer and gives the user of
+-- the service what it needs — and without this line the start of
+-- middag-io/middag-js-framework#18 refuses to serve from this database at all, which is
+-- the whole promise of that issue and is now true of a service and not only of a function.
+select framework_protect('note');

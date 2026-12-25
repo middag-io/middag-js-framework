@@ -347,6 +347,13 @@ describe.skipIf(verdict !== "run")("the program, against a database", () => {
       const environment = { DATABASE_OWNER_URL: url };
       const dir = folderOf({});
 
+      // The role itself, which `users.sql` makes before the first migration. Named here
+      // because the runner now settles the permissions of the framework's own tables as
+      // soon as it knows the users, and a name with no role behind it is refused by name.
+      await ask(url, "create role one_of_them login password 'x' nobypassrls").catch(
+        () => undefined,
+      );
+
       const heard = said();
       expect(
         await main(
