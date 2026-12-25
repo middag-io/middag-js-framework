@@ -1,6 +1,6 @@
 {
   "name": "@middag-io/framework-sql",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Database access of the MIDDAG Framework for TypeScript, on Postgres and on D1, where the filter by customer enters by itself.",
   "license": "Apache-2.0",
   "type": "module",
